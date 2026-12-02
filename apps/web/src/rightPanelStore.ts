@@ -23,6 +23,7 @@ import type { ChatFileAttachment } from "./types";
 const RIGHT_PANEL_KINDS = [
   "diff",
   "files",
+  "project-todos",
   "file",
   "preview",
   "device",
@@ -58,6 +59,8 @@ export type RightPanelSurface =
       splitDirection?: "horizontal" | "vertical";
     }
   | { id: "diff"; kind: "diff" }
+  /** The T4 project's todos and pinned memory notes, beside the thread that captures them. */
+  | { id: "project-todos"; kind: "project-todos" }
   | {
       id: "files";
       kind: "files";
@@ -327,6 +330,8 @@ const singletonSurface = (
       return { id: "diff", kind };
     case "files":
       return { id: "files", kind };
+    case "project-todos":
+      return { id: "project-todos", kind };
     case "pull-requests":
       return { id: "pull-requests", kind };
     case "device":

@@ -29,6 +29,7 @@ import { PullRequestDetailPanel } from "../pullRequest/PullRequestDetailPanel";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 import { ThreadPullRequestsPanel } from "../pullRequest/ThreadPullRequestsPanel";
+import { ProjectTodosSection } from "../t4/todo/ProjectTodosSection";
 
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
@@ -90,6 +91,11 @@ export function RightPanelSurfaceContent(props: {
   readonly terminal: RightPanelTerminalProps;
   readonly pullRequest: RightPanelPullRequestProps;
   readonly issuesSupported: boolean;
+  /** The thread's project, for the project todos tab. */
+  readonly projectTodos: {
+    readonly projectId: ProjectId | null;
+    readonly projectName: string | null;
+  };
   readonly files: RightPanelFileProps;
   readonly sideChatParentPanel: SideChatParentPanel;
 }) {
@@ -318,5 +324,18 @@ export function RightPanelSurfaceContent(props: {
         </Suspense>
       );
     }
+    case "project-todos":
+      return (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-3">
+          <ProjectTodosSection
+            environmentId={props.environmentId}
+            projectId={props.projectTodos.projectId}
+            sourceThreadId={threadRef.threadId}
+            {...(props.projectTodos.projectName === null
+              ? {}
+              : { projectName: props.projectTodos.projectName })}
+          />
+        </div>
+      );
   }
 }

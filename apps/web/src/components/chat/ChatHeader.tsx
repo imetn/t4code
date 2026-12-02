@@ -441,8 +441,6 @@ export const ChatHeader = memo(function ChatHeader({
       {!hideProjectTodos && activeProject !== null && !activeProject.isScratch ? (
         <ProjectTodosHeaderTrigger
           environmentId={activeThreadEnvironmentId}
-          projectId={activeProject.id}
-          projectName={activeProject.title}
           threadId={activeThreadId}
         />
       ) : null}

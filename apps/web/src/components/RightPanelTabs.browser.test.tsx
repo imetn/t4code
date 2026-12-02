@@ -152,7 +152,10 @@ const BROWSER_SURFACE: RightPanelSurface = {
 };
 const DIFF_SURFACE: RightPanelSurface = { id: "diff", kind: "diff" };
 
-function panel(activeSurface: RightPanelSurface) {
+function panel(
+  activeSurface: RightPanelSurface,
+  surfaceList: RightPanelSurface[] = [BROWSER_SURFACE, DIFF_SURFACE],
+) {
   const noop = () => {};
   const props: RightPanelTabsProps = {
     mode: "inline",
@@ -165,7 +168,7 @@ function panel(activeSurface: RightPanelSurface) {
       isWeb: true,
       isDesktop: false,
     }),
-    surfaces: [BROWSER_SURFACE, DIFF_SURFACE],
+    surfaces: surfaceList,
     environmentId: EnvironmentId.make("environment-local"),
     activeSurfaceId: activeSurface.id,
     pendingSurfaceIds: new Set(),
@@ -468,5 +471,16 @@ describe("add surface launcher", () => {
       expect(onAddFiles).toHaveBeenCalledTimes(1);
     });
     await expect.element(menu).not.toBeInTheDocument();
+  });
+});
+
+describe("surface titles", () => {
+  it("titles the project todos surface", async () => {
+    const todos: RightPanelSurface = { id: "project-todos", kind: "project-todos" };
+    await using _screen = await render(panel(todos, [todos]));
+
+    await expect
+      .element(page.getByRole("button", { name: "Project todos", exact: true }))
+      .toBeVisible();
   });
 });

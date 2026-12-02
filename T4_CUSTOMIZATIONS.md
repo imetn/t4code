@@ -76,6 +76,7 @@ Each entry uses `<!-- t4-lock: <id> -->` and explicit path prefixes/files so `sc
   - `apps/web/src/routes/_chat.todos.tsx`
 - **Non-Negotiable Invariants**:
   - Isolated per-project todos & pinned notes with dedicated MCP tools (`project_todo_list`, `project_todo_read`, `project_todo_add`, `project_todo_update`), full-screen month calendar view, timeline view, and native header integration.
+  - The chat header's **Project todos & memory** button opens the project's section as a per-thread **right-panel tab** (`project-todos` surface, titled `Project todos`, `ListTodoIcon`) beside the thread instead of a floating sheet; the narrow-screen right panel sheet hosts the same tab. The calendar day detail sheet stays a sheet and, under the desktop window-controls overlay (`wco:`), stops below `--workspace-topbar-height` so its close button never sits under the window's close button.
 
 ### 3. Task Board (`/board`) Split-Pane Chat, Utility Shortcuts & Citation Badges
 

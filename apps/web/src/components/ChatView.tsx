@@ -3914,6 +3914,10 @@ export default function ChatView(props: ChatViewProps) {
             : undefined,
       }}
       issuesSupported={serverConfig?.environment.capabilities.issues === true}
+      projectTodos={{
+        projectId: activeProject?.id ?? null,
+        projectName: activeProject?.title ?? null,
+      }}
       files={{
         projectId: activeProject?.id,
         projectName: activeProject?.title ?? null,
