@@ -403,6 +403,28 @@ describe("add surface launcher", () => {
     expect(page.getByRole("menu").query()).toBeNull();
   });
 
+  it("offers project todos in the Add menu", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const onAddProjectTodos = vi.fn();
+    await using _screen = await render(
+      <RightPanelTabs
+        {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
+        open
+        keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+        onAddProjectTodos={onAddProjectTodos}
+        projectTodosAvailable
+      >
+        {null}
+      </RightPanelTabs>,
+    );
+
+    await page.getByRole("button", { name: "Add panel surface" }).click();
+    const item = page.getByRole("menuitem", { name: /Project todos/ });
+    await expect.element(item).toBeVisible();
+    await item.click();
+    expect(onAddProjectTodos).toHaveBeenCalledTimes(1);
+  });
+
   it("ignores launcher shortcuts and Mod+T while a fallback context menu is open", async () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     const onAddFiles = vi.fn();
