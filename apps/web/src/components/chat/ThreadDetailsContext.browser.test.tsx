@@ -161,7 +161,7 @@ describe("ThreadDetailsContext & ThreadDetailsConnectors", () => {
     ).toBe(true);
   });
 
-  it("renders a clean non-expandable single row for providers without native categories", async () => {
+  it("expands estimated breakdown for providers without native categories", async () => {
     resetState();
     await using _screen = await render(
       <StrictMode>
@@ -198,7 +198,14 @@ describe("ThreadDetailsContext & ThreadDetailsConnectors", () => {
     );
 
     await expect.element(page.getByText("39%")).toBeVisible();
-    await expect.element(page.getByRole("button", { name: /Context/i })).not.toBeInTheDocument();
+    const toggle = page.getByRole("button", { name: /Context/i });
+    await userEvent.click(toggle);
+
+    await expect.element(page.getByText("Estimated")).toBeVisible();
+    await expect.element(page.getByText("Messages")).toBeVisible();
+    await expect.element(page.getByText("Free space")).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: /Memory files/i }));
+    await expect.element(page.getByRole("button", { name: /AGENTS\.md/i })).toBeVisible();
   });
 
   it("shows connector attention count collapsed and supports reconnect and toggle when expanded", async () => {

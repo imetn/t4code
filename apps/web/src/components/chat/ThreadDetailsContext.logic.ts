@@ -92,7 +92,7 @@ export function buildContextBreakdownView(
   breakdown: ProviderContextBreakdown | null,
   fallbackUsage: ContextWindowSnapshot | null,
 ): {
-  readonly isNativeBreakdown: boolean;
+  readonly isEstimatedBreakdown: boolean;
   readonly totalTokens: number;
   readonly maxTokens: number | null;
   readonly usedPercent: number | null;
@@ -106,51 +106,41 @@ export function buildContextBreakdownView(
   readonly deferredRows: ReadonlyArray<ContextBreakdownSegment>;
   readonly groupedMcpTools: ReadonlyArray<GroupedMcpTools>;
 } | null {
-  const isNativeBreakdown = breakdown?.source === "provider";
-  const nativeBreakdown = isNativeBreakdown ? breakdown : null;
-  const totalTokens =
-    nativeBreakdown?.totalTokens ?? fallbackUsage?.usedTokens ?? breakdown?.totalTokens ?? null;
+  const isEstimatedBreakdown = breakdown?.source === "estimated";
+  const totalTokens = breakdown?.totalTokens ?? fallbackUsage?.usedTokens ?? null;
   const maxTokens =
-    (nativeBreakdown?.maxTokens != null && nativeBreakdown.maxTokens > 0
-      ? nativeBreakdown.maxTokens
-      : null) ??
+    (breakdown?.maxTokens != null && breakdown.maxTokens > 0 ? breakdown.maxTokens : null) ??
     (fallbackUsage?.maxTokens != null && fallbackUsage.maxTokens > 0
       ? fallbackUsage.maxTokens
-      : null) ??
-    (breakdown?.maxTokens != null && breakdown.maxTokens > 0 ? breakdown.maxTokens : null);
+      : null);
 
   if (
     totalTokens === null &&
-    (nativeBreakdown === null ||
-      (nativeBreakdown.categories.length === 0 &&
-        nativeBreakdown.memoryFiles.length === 0 &&
-        nativeBreakdown.skills.length === 0 &&
-        nativeBreakdown.mcpTools.length === 0))
+    (breakdown === null ||
+      (breakdown.categories.length === 0 &&
+        breakdown.memoryFiles.length === 0 &&
+        breakdown.skills.length === 0 &&
+        breakdown.mcpTools.length === 0))
   ) {
     return null;
   }
 
   const effectiveTotal = totalTokens ?? 0;
   const usedPercent =
-    nativeBreakdown?.percentage != null
-      ? Math.round(Math.max(0, Math.min(100, nativeBreakdown.percentage)))
+    breakdown?.percentage != null
+      ? Math.round(Math.max(0, Math.min(100, breakdown.percentage)))
       : maxTokens !== null && maxTokens > 0
         ? Math.round(Math.max(0, Math.min(100, (effectiveTotal / maxTokens) * 100)))
         : fallbackUsage?.usedPercentage != null
           ? Math.round(Math.max(0, Math.min(100, fallbackUsage.usedPercentage)))
-          : breakdown?.percentage != null
-            ? Math.round(Math.max(0, Math.min(100, breakdown.percentage)))
-            : null;
+          : null;
 
   const autoCompactEnabled =
     breakdown?.isAutoCompactEnabled ?? fallbackUsage?.compactsAutomatically ?? true;
   const autoCompactThreshold =
     autoCompactEnabled === false
       ? null
-      : (nativeBreakdown?.autoCompactThreshold ??
-        fallbackUsage?.autoCompactThreshold ??
-        breakdown?.autoCompactThreshold ??
-        null);
+      : (breakdown?.autoCompactThreshold ?? fallbackUsage?.autoCompactThreshold ?? null);
   const autoCompactTickPercent =
     maxTokens !== null &&
     autoCompactThreshold !== null &&
@@ -163,7 +153,7 @@ export function buildContextBreakdownView(
       ? Math.max(0, autoCompactThreshold - effectiveTotal)
       : null;
 
-  const rawCategories = nativeBreakdown?.categories ?? [];
+  const rawCategories = breakdown?.categories ?? [];
   const denominator =
     maxTokens ??
     Math.max(
@@ -219,10 +209,10 @@ export function buildContextBreakdownView(
       : barSegments;
 
   const activeRows = [...usedRows, ...spaceRows];
-  const groupedMcpTools = groupMcpToolsByServer(nativeBreakdown?.mcpTools ?? []);
+  const groupedMcpTools = groupMcpToolsByServer(breakdown?.mcpTools ?? []);
 
   return {
-    isNativeBreakdown,
+    isEstimatedBreakdown,
     totalTokens: effectiveTotal,
     maxTokens,
     usedPercent,

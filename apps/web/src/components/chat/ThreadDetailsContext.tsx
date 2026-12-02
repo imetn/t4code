@@ -127,18 +127,16 @@ export function ThreadDetailsContext({
           ? "warning"
           : null;
 
-  const nativeBreakdown = view.isNativeBreakdown ? breakdown : null;
-  const mcpTools = nativeBreakdown?.mcpTools ?? [];
-  const memoryFiles = nativeBreakdown?.memoryFiles ?? [];
-  const skills = nativeBreakdown?.skills ?? [];
+  const mcpTools = breakdown?.mcpTools ?? [];
+  const memoryFiles = breakdown?.memoryFiles ?? [];
+  const skills = breakdown?.skills ?? [];
   const hasExpandableDetails =
-    view.isNativeBreakdown &&
-    (view.usedRows.length > 0 ||
-      view.spaceRows.length > 0 ||
-      view.deferredRows.length > 0 ||
-      mcpTools.length > 0 ||
-      memoryFiles.length > 0 ||
-      skills.length > 0);
+    view.usedRows.length > 0 ||
+    view.spaceRows.length > 0 ||
+    view.deferredRows.length > 0 ||
+    mcpTools.length > 0 ||
+    memoryFiles.length > 0 ||
+    skills.length > 0;
   const isExpanded = expanded && hasExpandableDetails;
 
   const showCompactAction = Boolean(compaction?.available);
@@ -301,17 +299,38 @@ export function ThreadDetailsContext({
           >
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
-                <span
-                  className={cn(
-                    "font-medium tabular-nums",
-                    tone === "error"
-                      ? "text-error-foreground"
-                      : tone === "warning"
-                        ? "text-warning-foreground"
-                        : "text-foreground/80",
-                  )}
-                >
-                  {gt`${{ value: compactValue }} tokens`}
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span
+                    className={cn(
+                      "font-medium tabular-nums",
+                      tone === "error"
+                        ? "text-error-foreground"
+                        : tone === "warning"
+                          ? "text-warning-foreground"
+                          : "text-foreground/80",
+                    )}
+                  >
+                    {gt`${{ value: compactValue }} tokens`}
+                  </span>
+                  {view.isEstimatedBreakdown ? (
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <span className="shrink-0 cursor-help rounded border border-border/60 px-1 text-3xs text-muted-foreground" />
+                        }
+                      >
+                        <T>Estimated</T>
+                      </TooltipTrigger>
+                      <TooltipPopup side="left" sideOffset={8}>
+                        <span>
+                          <T>
+                            Derived from reported token usage; this provider has no per-category
+                            context breakdown.
+                          </T>
+                        </span>
+                      </TooltipPopup>
+                    </Tooltip>
+                  ) : null}
                 </span>
                 {onRefresh ? (
                   <button
