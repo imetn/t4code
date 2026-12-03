@@ -1,4 +1,3 @@
-// @effect-diagnostics layerMergeAllWithDependencies:off - Upstream layer ordering: ProjectService is provided alongside the layers that require it; leaving the merge shape untouched keeps upstream syncs clean.
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitCooldownStore from "./UsageLimitCooldownStore.ts";
@@ -430,10 +429,8 @@ const layerMcpSignInProvided = McpSignIn.layer.pipe(
 
 const layerThreadInspectorProvided = ThreadInspector.layer.pipe(
   Layer.provide(
-    Layer.mergeAll(
-      layerThreadManagementProvided,
-      layerProviderSessionManagerProvided,
-      layerProjectService,
+    Layer.mergeAll(layerThreadManagementProvided, layerProviderSessionManagerProvided).pipe(
+      Layer.provideMerge(layerProjectService),
     ),
   ),
 );
