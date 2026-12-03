@@ -1,7 +1,7 @@
 {
   "upstreamRemote": "upstream",
   "upstreamBranch": "main",
-  "lastSyncedUpstreamCommit": "62c98d9d50",
+  "lastSyncedUpstreamCommit": "9dffdced20",
   "lastSyncedAt": "2026-12-04",
   "redlinePathPatterns": [
     "^apps/server/src/telemetry/",
