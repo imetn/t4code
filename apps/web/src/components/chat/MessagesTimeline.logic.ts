@@ -1285,8 +1285,9 @@ function deriveTurnFolds(input: {
   const userInterruptRequestRunIds = new Set<RunId>();
   const providerInterruptedRunIds = new Set<RunId>();
   for (const entry of input.timelineEntries) {
-    if (entry.kind === "event" && entry.projectedItem.item.runId !== null) {
+    if (entry.kind === "event") {
       const item = entry.projectedItem.item;
+      if (item.runId === null) continue;
       if (item.type === "run_interrupt_request") {
         interruptedRunIds.add(item.runId);
         userInterruptRequestRunIds.add(item.runId);

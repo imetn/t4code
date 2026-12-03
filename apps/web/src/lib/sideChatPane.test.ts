@@ -75,7 +75,10 @@ it("appends assistant citations on their own line in side chat drafts", () => {
     "First quote",
   ]);
 
-  const second = appendAssistantCitationToPrompt("Existing question   ", makeCitation("Second quote"));
+  const second = appendAssistantCitationToPrompt(
+    "Existing question   ",
+    makeCitation("Second quote"),
+  );
   expect(second.startsWith("Existing question\n")).toBe(true);
   expect(collectAssistantCitations(second).map((entry) => entry.citation.text)).toEqual([
     "Second quote",

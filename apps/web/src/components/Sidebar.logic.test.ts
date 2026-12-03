@@ -1355,7 +1355,12 @@ describe("Working shelf (beta)", () => {
         const plan = planSidebarThreadDrop({
           activeKey: keyOf(input.moved),
           activeSection: input.from ?? input.section,
-          target: { section: input.section, pinnedOrder: targetOrder, activeOrder: targetOrder },
+          target: {
+            section: input.section,
+            pinnedOrder: targetOrder,
+            activeOrder: targetOrder,
+            membership: null,
+          },
           pinnedOrder: originalOrder,
           activeOrder: originalOrder,
           pinnedKeysById: keysById,
@@ -1941,6 +1946,8 @@ describe("isThreadInProjectGroupedCompletedShelf", () => {
     latestRun: {
       runId: "run-1" as never,
       status: "completed",
+      requestedAt: "2026-03-09T10:00:00.000Z",
+      assistantMessageId: null,
       startedAt: "2026-03-09T10:00:00.000Z",
       completedAt,
     },

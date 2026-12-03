@@ -3,7 +3,6 @@ import { createThreadLifecycleEnvironmentAtoms } from "@t3tools/client-runtime/t
 import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
-import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "./server";
 
 export const threadLifecycleEnvironment =
@@ -17,10 +16,3 @@ export const environmentSupportsSafeKillAtom = Atom.family((environmentId: Envir
     );
   }).pipe(Atom.withLabel(`web:supports-safe-kill:${environmentId}`)),
 );
-
-export function readEnvironmentSupportsSafeKill(environmentId: EnvironmentId): boolean {
-  return (
-    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment?.capabilities
-      ?.threadSafeKill === true
-  );
-}

@@ -58,9 +58,7 @@ it("keeps expanded card stable via pill-width hysteresis and collapses back when
   await expect.element(screen.getByText("pill")).toBeVisible();
 
   // Wraps inside the 210px pill slot, yet fits on one line inside the 360px expanded card.
-  await screen.rerender(
-    <PillComposer text="this wraps inside the compact pill slot cleanly" />,
-  );
+  await screen.rerender(<PillComposer text="this wraps inside the compact pill slot cleanly" />);
   await expect.element(screen.getByText("expanded")).toBeVisible();
 
   // Clearing or shortening well below the pill slot returns cleanly to pill mode.
