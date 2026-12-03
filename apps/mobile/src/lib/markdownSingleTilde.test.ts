@@ -1,8 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  markdownWithEscapedSingleTildes,
-  parseMarkdownDocument,
-} from "./markdownDocument";
+import { markdownWithEscapedSingleTildes, parseMarkdownDocument } from "./markdownDocument";
 
 describe("markdownWithEscapedSingleTildes", () => {
   it("escapes standalone single tildes in prose while preserving double-tilde strikethrough", () => {

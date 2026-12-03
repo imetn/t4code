@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - Scans built files with synchronous Node APIs and fails CI on stderr.
 /**
  * Guards against unexpected "T3 Code" / "T3 Connect" branding in UI, agent copy, and i18n catalogs.
  * Run with `vp run check:t4-branding`.

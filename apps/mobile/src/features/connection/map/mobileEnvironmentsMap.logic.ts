@@ -12,13 +12,7 @@ import {
 } from "@t3tools/contracts";
 import type * as DateTime from "effect/DateTime";
 
-export type MobileMapRouteState =
-  | "in-use"
-  | "standby"
-  | "trying"
-  | "down"
-  | "idle"
-  | "refused";
+export type MobileMapRouteState = "in-use" | "standby" | "trying" | "down" | "idle" | "refused";
 
 export interface MobileMapRoute {
   readonly id: string;

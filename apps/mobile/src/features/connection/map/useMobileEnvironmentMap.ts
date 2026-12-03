@@ -19,11 +19,7 @@ import { AppState } from "react-native";
 
 import { useNowMinuteMs } from "../../../lib/clock";
 import { useEnvironments } from "../../../state/environments";
-import {
-  peerLinkEnvironment,
-  peerLinkListsAtom,
-  usePeerLinkHosts,
-} from "../../../state/peerLinks";
+import { peerLinkEnvironment, peerLinkListsAtom, usePeerLinkHosts } from "../../../state/peerLinks";
 import { preparedConnectionsAtom, useEnvironmentsWithScope } from "../../../state/session";
 import { resolveCloudPublicConfig } from "../../cloud/publicConfig";
 import { useConnectionController, type RelayEnvironmentView } from "../useConnectionController";

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @effect-diagnostics globalDate:off processEnvInEffect:off - Packages an iOS archive with the host Xcode toolchain and its build environment.
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";

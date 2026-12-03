@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - Merges catalogs with synchronous Node filesystem APIs and reports warnings.
 // Syncs i18n catalogs from gt generate + upstream/main with automatic T4 branding normalization,
 // GT re-key carry-over, 3-way upstream correction merging, ambiguity checks, and mass-prune guards.
 // Usage: vp run sync:t4-i18n [--dry-run] [--check] [--allow-prune] [--ref <git-ref>] [--base <git-ref>] [--apps <csv>]

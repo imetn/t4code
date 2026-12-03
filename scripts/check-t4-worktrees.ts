@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - Shells out to git with synchronous Node APIs and prints a report.
 // Audits all git worktrees, unmerged local branches, and stashes against the base ref
 // so uncommitted or unmerged features are never silently omitted from a T4 Code release.
 // Usage: vp run check:t4-worktrees [--base <ref>] [--strict]

@@ -27,7 +27,6 @@ export interface OtelEnvironment {
   readonly logs: OtelSignal;
 }
 
-const T3CODE_TRUE = ["true", "yes", "on", "1", "y"];
 const RESOURCE_ATTRIBUTES = "OTEL_RESOURCE_ATTRIBUTES";
 
 export const none: OtelEnvironment = {
@@ -63,9 +62,6 @@ export const isCiEnvironment = (env: Readonly<Record<string, string | undefined>
     const value = env[name]?.trim().toLowerCase();
     return value !== undefined && value !== "" && value !== "false" && value !== "0";
   });
-
-export const isDoNotTrackSet = (env: Readonly<Record<string, string | undefined>>) =>
-  T3CODE_TRUE.includes(env.DO_NOT_TRACK?.trim().toLowerCase() ?? "");
 
 export const isRelayTracingEnabled = (_env: Readonly<Record<string, string | undefined>>) => false;
 

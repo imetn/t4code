@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - Shells out to git with synchronous Node APIs and prints a report.
 // Audits upstream commits against .t4-upstream-sync.json, T4 locks, redlines, and patch cleanliness (sans i18n).
 // Usage: vp run check:t4-upstream-audit [start..end] [--drift] [--json]
 import * as NodeChildProcess from "node:child_process";
@@ -380,7 +381,7 @@ function auditSingleCommit(params: {
 
 export function auditUpstreamRange(options: {
   readonly repoRoot?: string;
-  readonly rangeArg?: string;
+  readonly rangeArg?: string | undefined;
   readonly syncConfig?: SyncConfig;
   readonly locks?: readonly LockEntry[];
 }): AuditReport {

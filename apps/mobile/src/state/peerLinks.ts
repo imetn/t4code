@@ -21,9 +21,7 @@ export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtom
 export const peerLinkListsAtom = Atom.family((idsKey: string) =>
   Atom.make((get) => {
     const ids = idsKey === "" ? [] : (idsKey.split("\n") as Array<EnvironmentId>);
-    return ids.map((environmentId) =>
-      get(peerLinkEnvironment.list({ environmentId, input: {} })),
-    );
+    return ids.map((environmentId) => get(peerLinkEnvironment.list({ environmentId, input: {} })));
   }).pipe(Atom.withLabel(`mobile:peer-links:lists:${idsKey}`)),
 );
 
