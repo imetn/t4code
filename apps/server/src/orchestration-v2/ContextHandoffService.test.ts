@@ -476,6 +476,7 @@ it.effect(
     Effect.gen(function* () {
       const sentFrom =
         "I'm messaging you from T4 Code desktop on macOS on this machine (Work), so localhost URLs work fine.";
+      const sentFromFields: { readonly sentFrom?: string } = { sentFrom };
       const userWithSentFrom: OrchestrationV2TurnItem = {
         ...(importedItem({
           role: "user",
@@ -483,7 +484,7 @@ it.effect(
           text: "Keep this prompt clean",
           ordinal: 1,
         }) as Extract<OrchestrationV2TurnItem, { type: "user_message" }>),
-        sentFrom,
+        ...sentFromFields,
       };
       const prepareWithMode = (agentMessageSenderNote: {
         readonly mode: "off" | "default" | "custom";

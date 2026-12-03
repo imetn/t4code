@@ -11,7 +11,7 @@ import {
   T4LifecycleError,
   type T4SafeKillInput,
   type T4SafeKillResult,
-  type ThreadId,
+  ThreadId,
   trimAsciiWhitespace,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -763,7 +763,20 @@ const make = Effect.gen(function* () {
     return result;
   });
 
-  return { inspectKill, safeKill };
+  // Keep FileSystem/Path internal to the layer so the service type does not leak them to callers.
+  const provideHostServices = <A, E>(
+    effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>,
+  ) =>
+    effect.pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+    );
+
+  return {
+    inspectKill: (threadId: ThreadId) => provideHostServices(inspectKill(threadId)),
+    safeKill: (input: T4SafeKillInput, options?: { readonly canWriteSourceControl?: boolean }) =>
+      provideHostServices(safeKill(input, options)),
+  };
 });
 
 export class ThreadLifecycleService extends Context.Service<

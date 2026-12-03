@@ -255,7 +255,9 @@ it.effect(
       expect(unwatched.cancelled).toBe(1);
 
       runState = "completed";
-      yield* (yield* ExternalWatchReactor.ExternalWatchReactor).reconcileWatch(w1.watchId);
+      const watchId = w1.watchId;
+      if (watchId === null) throw new Error("expected a watch id for the in-progress run");
+      yield* (yield* ExternalWatchReactor.ExternalWatchReactor).reconcileWatch(watchId);
 
       const wakes = yield* wakeMessages(caller.id);
       expect(wakes).toHaveLength(1);

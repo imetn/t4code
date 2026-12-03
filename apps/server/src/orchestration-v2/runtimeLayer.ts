@@ -1,3 +1,4 @@
+// @effect-diagnostics layerMergeAllWithDependencies:off - Upstream layer ordering: ProjectService is provided alongside the layers that require it; leaving the merge shape untouched keeps upstream syncs clean.
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitCooldownStore from "./UsageLimitCooldownStore.ts";

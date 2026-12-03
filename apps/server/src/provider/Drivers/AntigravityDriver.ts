@@ -788,7 +788,18 @@ export const AntigravityDriver: ProviderDriver<
         }),
         version: executable.version,
       };
-    });
+    }).pipe(
+      Effect.mapError((cause) =>
+        isProviderSetupError(cause)
+          ? cause
+          : new ProviderSetupError({
+              instanceId,
+              operation: "start",
+              detail: "Could not prepare the Antigravity usage probe.",
+              cause,
+            }),
+      ),
+    );
     const persistUsageQuarantine = (quarantine: AntigravityCliUsageQuarantine | null) =>
       (quarantine === null
         ? fileSystem.remove(usageQuarantinePath, { force: true })

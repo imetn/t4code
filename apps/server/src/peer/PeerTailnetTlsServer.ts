@@ -1,19 +1,38 @@
-// @effect-diagnostics nodeBuiltinImport:off - Dedicated peer-link pinned-TLS server uses node:https, node:crypto, node:fs, and node:path directly.
+// @effect-diagnostics nodeBuiltinImport:off globalDate:off - Dedicated peer-link pinned-TLS server uses node:https, node:crypto, node:fs, and node:path directly; certificate generation and monotonic epoch floors need wall-clock Dates outside any Effect Clock.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import type * as NodeHttp from "node:http";
 import * as NodeHttps from "node:https";
-import type * as NodeNet from "node:net";
+import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
 import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "../assets/AttachmentUpload.ts";
 
 const EPOCH_FILE_NAME = "tailnet-route-epoch";
 const peerTailnetTlsRequests = new WeakSet<object>();
+
+class PeerTailnetTlsRouteEpochError extends Schema.TaggedError<PeerTailnetTlsRouteEpochError>()(
+  "PeerTailnetTlsRouteEpochError",
+  { cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Could not persist the tailnet route epoch.";
+  }
+}
+
+class PeerTailnetTlsListenError extends Schema.TaggedError<PeerTailnetTlsListenError>()(
+  "PeerTailnetTlsListenError",
+  { cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Could not start the peer tailnet TLS server.";
+  }
+}
 
 /** Marks an incoming Node request as originating from the peer-only Tailscale TLS listener. */
 export const markPeerTailnetTlsRequest = (req: NodeHttp.IncomingMessage): void => {
@@ -82,7 +101,7 @@ export function generateEphemeralTailnetTlsIdentity(nowMs?: number): EphemeralTa
   const commonName = derSequence(
     derSet(derSequence(derOid([0x55, 0x04, 0x03]), derUtf8("t4-peer-tailnet"))),
   );
-  // @effect-diagnostics-next-line globalDate:off -- Synchronous fallback for direct unit calls.
+  // Synchronous fallback for direct unit calls.
   const now = nowMs ?? Date.now();
   const notBefore = new Date(now - 60_000);
   const notAfter = new Date(now + 365 * 24 * 60 * 60 * 1_000);
@@ -158,7 +177,7 @@ export class PeerTailnetTlsEndpoint extends Context.Service<
     /** Advances monotonically whenever this server's advertised tailnet route changes, or null if persistence failed. */
     readonly epochForRouteKey: (routeKey: string | null) => number | null;
   }
->()("t3/peer/PeerTailnetTlsEndpoint") {}
+>()("t3/peer/PeerTailnetTlsServer/PeerTailnetTlsEndpoint") {}
 
 const monotonicRouteEpochByDir = new Map<string, number>();
 
@@ -363,8 +382,7 @@ export const startPeerTailnetTlsServer = Effect.fn("peer.startPeerTailnetTlsServ
     // Persist the initial epoch before binding so we never publish unpersisted epochs.
     const initialEpoch = yield* Effect.try({
       try: () => nextPeerTailnetRouteEpoch(input.stateDir),
-      catch: (cause) =>
-        cause instanceof Error ? cause : new Error("Could not persist tailnet route epoch."),
+      catch: (cause) => new PeerTailnetTlsRouteEpochError({ cause }),
     });
     const nowMs = yield* Clock.currentTimeMillis;
     const identity = generateEphemeralTailnetTlsIdentity(nowMs);
@@ -387,7 +405,8 @@ export const startPeerTailnetTlsServer = Effect.fn("peer.startPeerTailnetTlsServ
       },
     );
     server.on("connection", (socket) => {
-      if (!input.acceptsConnection(socket)) {
+      // TLS emits the raw TCP socket here; the declarations widen it to a Duplex.
+      if (!(socket instanceof NodeNet.Socket) || !input.acceptsConnection(socket)) {
         socket.destroy();
         return;
       }
@@ -398,17 +417,21 @@ export const startPeerTailnetTlsServer = Effect.fn("peer.startPeerTailnetTlsServ
     });
 
     const listenPort = yield* Effect.acquireRelease(
-      Effect.callback<number, Error>((resume) => {
+      Effect.callback<number, PeerTailnetTlsListenError>((resume) => {
         const onError = (error: Error) => {
           server.off("listening", onListening);
-          resume(Effect.fail(error));
+          resume(Effect.fail(new PeerTailnetTlsListenError({ cause: error })));
         };
         const onListening = () => {
           server.off("error", onError);
           const address = server.address();
           if (address === null || typeof address === "string") {
             resume(
-              Effect.fail(new Error("Expected TCP listening address for peer tailnet TLS server.")),
+              Effect.fail(
+                new PeerTailnetTlsListenError({
+                  cause: new Error("Expected TCP listening address for peer tailnet TLS server."),
+                }),
+              ),
             );
             return;
           }

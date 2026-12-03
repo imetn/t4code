@@ -20,6 +20,7 @@ const DAY = 24 * 60 * 60 * 1000;
 const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
 
 const running: TailscaleStatus = {
+  running: true,
   magicDnsName: "studio.tail1234.ts.net",
   tailnetIpv4Addresses: ["100.64.0.1"],
   httpsServeEnabled: true,

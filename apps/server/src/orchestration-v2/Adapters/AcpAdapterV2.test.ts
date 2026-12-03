@@ -36,6 +36,7 @@ import {
   type OrchestrationV2TurnItem,
   type OrchestrationV2UserInputQuestion,
   type ProviderOptionDescriptor,
+  type ProviderTurnId,
   type ProviderUserInputAnswers,
 } from "@t3tools/contracts";
 import { GrokSettings } from "@t3tools/provider-grok/settings";
@@ -1685,8 +1686,9 @@ describe("AcpAdapterV2", () => {
       ]);
 
       const switched = yield* runTurn(3, "composer-2");
+      const lastSwitched = switched.at(-1);
       assert.equal(
-        switched.at(-1)?.type === "turn.terminal" ? switched.at(-1)?.status : null,
+        lastSwitched?.type === "turn.terminal" ? lastSwitched.status : null,
         "completed",
       );
       assert.deepEqual(turnStarts, [
