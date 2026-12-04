@@ -814,3 +814,18 @@ Each entry uses `<!-- t4-lock: <id> -->` and explicit path prefixes/files so `sc
 - **Non-Negotiable Invariants**:
   - `apps/web/src/t4-overrides.css` sets `user-select: none` on `html, body` and interactive chrome (`button`, `[role="button"]`, `[role="tab"]`, `[role="menuitem"]`, `[role="option"]`, `kbd`) inside `@layer base` so app UI chrome feels native rather than web-selectable, while Tailwind utilities (`select-none`, `select-text`) and unlayered rules in `index.css` still take precedence without `!important`.
   - Selectable content surfaces remain explicitly `user-select: text`: text inputs/textareas/`contenteditable`/`.composer-tiptap`/`.ProseMirror`, `.chat-markdown`, `[data-assistant-citation-source]`, `article`, `diffs-container` (so `@pierre/diffs` Shadow DOM inherits selectable text), `[data-preview-row]`, `pre`, non-control `code`, non-sidebar `[data-slot="alert-description"]`, interactive file-path tooltips (`MarkdownFileLink`, `ComposerPromptEditorTiptap`, `UserMessageContextChips`), revealed `RedactedSensitiveText`, command outputs, queued message previews, plain-text PR comments, file preview Select-All containers (`VirtualTablePreview`, `ChunkedMarkdown`, `BinaryViewer`), and Project Todo body previews.
+
+### 43. Thread Details Background Work Roster
+
+<!-- t4-lock: thread-details-background-work -->
+
+- **Status**: `Locked`
+- **Surfaces**: Web, Desktop
+- **Protected Paths**:
+  - `apps/web/src/components/chat/ThreadBackgroundWorkPanel.tsx`
+  - `apps/web/src/components/chat/threadDetailsItems.ts`
+- **Non-Negotiable Invariants**:
+  - The right-sidebar thread details card (`会话详情`) shows a **Background work** section (item id `backgroundWork`, default on, toggleable from **Choose what to show** and **Settings → Appearance → Thread details**) for started server threads in full density, listing the agent's pending background subagents / commands / monitors / background tasks from the live `pendingBackgroundTasks` roster (`useQuietThreadProjection` + `deriveThreadPendingBackgroundTasks`), each with a kind icon, label, `Waiting` / `Running` state, and a live elapsed timer.
+  - Every row carries its own red **Stop** (not a section header action): a subagent row stops that subagent through `threadEnvironment.interruptTurn` with its `subagentId`, while command / monitor / background-task rows interrupt their live run when one owns the task and otherwise stop the thread's remaining background work. Stop stays disabled without operate permission, while a previous Stop is still settling, and for whole-thread stops while a live agent run owns its own Stop.
+  - Each row expands in place to show the command, live command output while the command runs on servers with output streaming, and **Open subagent** for subagents.
+

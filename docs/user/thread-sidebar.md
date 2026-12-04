@@ -356,6 +356,14 @@ Select a server to open it in the browser panel. **Stop** ends the server's job
 and keeps the agent, the terminal, and T3 Code running. Stop needs terminal
 access to the environment and is not available on Windows.
 
+The card also lists **Background work**: the subagents, commands, monitors, and
+background tasks the agent still has running, each with a Waiting or Running
+state and how long it has run. Open a row to see its command and live output,
+or to open a subagent's thread. **Stop** on a row interrupts that work; a
+subagent stops on its own, while other work stops the thread's remaining
+background work and waits while the agent's own turn is running, where the
+composer holds the Stop. Stopping needs permission to operate the thread.
+
 To choose what the thread details card shows, right-click the card or open
 **Settings → Appearance → Thread details**. Hidden rows keep their keyboard
 shortcuts, such as Open in editor and project scripts. **Reset to default** brings

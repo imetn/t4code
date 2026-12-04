@@ -18,6 +18,11 @@ export const THREAD_DETAILS_ITEMS = [
     label: msg({ context: "thread details item: running dev servers" })`Servers`,
     defaultVisible: true,
   },
+  {
+    id: "backgroundWork",
+    label: msg("Background work"),
+    defaultVisible: true,
+  },
   { id: "automations", label: msg("Automations"), defaultVisible: true },
   {
     id: "lineage",
