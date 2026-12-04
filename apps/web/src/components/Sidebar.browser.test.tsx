@@ -1588,6 +1588,8 @@ describe("sidebar project-grouped Completed shelf", () => {
       latestRun: {
         runId: "run-done" as never,
         status: "completed",
+        requestedAt: "2026-03-09T10:00:00.000Z",
+        assistantMessageId: null,
         startedAt: "2026-03-09T10:00:00.000Z",
         completedAt: "2026-03-09T10:05:00.000Z",
       },
@@ -1623,6 +1625,8 @@ describe("sidebar project-grouped Completed shelf", () => {
       latestRun: {
         runId: "run-seen" as never,
         status: "completed",
+        requestedAt: "2026-03-09T08:00:00.000Z",
+        assistantMessageId: null,
         startedAt: "2026-03-09T08:00:00.000Z",
         completedAt: "2026-03-09T08:05:00.000Z",
       },

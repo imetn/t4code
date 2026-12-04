@@ -13,13 +13,20 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeEvents from "node:events";
 import * as NodeHttp from "node:http";
 
-import { npmReleaseDatabaseMigration } from "@t3tools/shared/cliRelease";
-
 import { buildNpmLauncher } from "./build-npm-launcher.ts";
 
 const VERSION = "1.2.3";
 const decodeManifest = Schema.decodeEffect(
-  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+  Schema.fromJsonString(
+    Schema.Struct({
+      name: Schema.String,
+      version: Schema.String,
+      bin: Schema.Record(Schema.String, Schema.String),
+      dependencies: Schema.optional(Schema.Unknown),
+      optionalDependencies: Schema.optional(Schema.Unknown),
+      t3code: Schema.Struct({ databaseMigration: Schema.Number }),
+    }),
+  ),
 );
 
 const collect = <E>(stream: Stream.Stream<Uint8Array, E>) =>
@@ -136,7 +143,7 @@ it.layer(NodeServices.layer)("build-npm-launcher", (it) => {
         assert.deepStrictEqual(manifest.bin, { t3: "./bin/t3.mjs" });
         assert.isUndefined(manifest.dependencies);
         assert.isUndefined(manifest.optionalDependencies);
-        assert.isAbove(npmReleaseDatabaseMigration(manifest) ?? 0, 0);
+        assert.isAbove(manifest.t3code.databaseMigration, 0);
 
         const installed = path.join(root, "installed");
         yield* fs.makeDirectory(installed);

@@ -429,10 +429,8 @@ const layerMcpSignInProvided = McpSignIn.layer.pipe(
 
 const layerThreadInspectorProvided = ThreadInspector.layer.pipe(
   Layer.provide(
-    Layer.mergeAll(
-      layerThreadManagementProvided,
-      layerProviderSessionManagerProvided,
-      layerProjectService,
+    Layer.mergeAll(layerThreadManagementProvided, layerProviderSessionManagerProvided).pipe(
+      Layer.provideMerge(layerProjectService),
     ),
   ),
 );

@@ -247,10 +247,6 @@ export interface WebSyncedDraftBridgeOptions {
 
 let activeFlushAll: (() => void) | null = null;
 
-export function flushWebSyncedComposerDrafts(): void {
-  activeFlushAll?.();
-}
-
 export function createWebSyncedDraftBridge(options: WebSyncedDraftBridgeOptions = {}) {
   const selfClientId = options.selfClientId ?? createSyncedDraftClientId();
   const fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);

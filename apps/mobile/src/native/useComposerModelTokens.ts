@@ -18,7 +18,9 @@ export function useComposerModelTokens(
     value,
     modelsBySource,
     tokens:
-      modelsBySource.size === 0 ? EMPTY_MODEL_TOKENS : collectComposerModelTokens(value, modelsBySource),
+      modelsBySource.size === 0
+        ? EMPTY_MODEL_TOKENS
+        : collectComposerModelTokens(value, modelsBySource),
   }));
   let tokens = confirmed.tokens;
   if (confirmed.value !== value || confirmed.modelsBySource !== modelsBySource) {

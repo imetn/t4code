@@ -5,6 +5,7 @@ import {
   UsageLimitSourceId,
   type ProviderInstanceConfig,
   type ServerProvider,
+  type ServerSettingsPatch,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -507,7 +508,8 @@ it("preserves stored usageLimitSource pins when older clients upsert or patch pr
   // Null deletion in patch stays null.
   const deleteResult = preserveLegacyUsageLimitSourceUpdates({
     currentInstances: { [id]: storedInstance },
-    patch: { providerInstances: { [id]: null } },
+    // The schema no longer admits null deletes, but the helper still guards legacy payloads.
+    patch: { providerInstances: { [id]: null } } as unknown as ServerSettingsPatch,
     mutation: undefined,
   });
   expect(deleteResult.patch.providerInstances?.[id]).toBeNull();

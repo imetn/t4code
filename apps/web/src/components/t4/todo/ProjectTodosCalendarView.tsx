@@ -634,7 +634,13 @@ export function ProjectTodosCalendarView(props: ProjectTodosCalendarViewProps) {
           if (!open) setActiveDay(null);
         }}
       >
-        <SheetPopup side="right" layer="dialog" className="w-full max-w-md">
+        {/* The desktop window draws its caption buttons over the top-right strip, so the
+            sheet and its close button stop below the titlebar instead of under them. */}
+        <SheetPopup
+          side="right"
+          layer="dialog"
+          className="w-full max-w-md wco:mt-(--workspace-topbar-height) wco:h-[calc(100%-var(--workspace-topbar-height))] wco:max-h-[calc(100%-var(--workspace-topbar-height))]"
+        >
           <SheetHeader>
             <SheetTitle>
               <span className="inline-flex items-center gap-2">

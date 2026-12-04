@@ -1,4 +1,8 @@
-import { scopeProjectRef, scopedProjectKey } from "@t3tools/client-runtime/environment";
+import {
+  scopeProjectRef,
+  scopeThreadRef,
+  scopedProjectKey,
+} from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
   AuthOrchestrationOperateScope,
@@ -19,81 +23,48 @@ import {
   DialogPopup,
   DialogTitle,
 } from "~/components/ui/dialog";
-import {
-  Sheet,
-  SheetDescription,
-  SheetHeader,
-  SheetPopup,
-  SheetTitle,
-} from "~/components/ui/sheet";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { useProjects, useServerConfigs } from "~/state/entities";
 import { useEnvironmentSupportsProjectTodos } from "~/state/projectTodos";
 import { useEnvironmentScope } from "~/state/session";
 import { ProjectTodoFormDialog } from "./ProjectTodoFormDialog";
-import { ProjectTodosSection } from "./ProjectTodosSection";
 
 interface ProjectTodosHeaderTriggerProps {
   readonly environmentId: EnvironmentId;
-  readonly projectId: ProjectId;
-  readonly projectName: string;
   readonly threadId: ThreadId;
 }
 
+/** Opens the project's todos and pinned memory notes as a right-panel tab beside the thread. */
 export function ProjectTodosHeaderTrigger(props: ProjectTodosHeaderTriggerProps) {
   const gt = useGT();
-  const [open, setOpen] = useState(false);
   const supported = useEnvironmentSupportsProjectTodos(props.environmentId);
 
   if (!supported) return null;
 
   return (
-    <>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              type="button"
-              size="icon-xs"
-              variant="ghost"
-              aria-label={gt`Project todos & memory`}
-              onClick={() => setOpen(true)}
-            />
-          }
-        >
-          <ListTodoIcon className="size-3.5" />
-        </TooltipTrigger>
-        <TooltipPopup side="bottom">
-          <T>Project todos & memory</T>
-        </TooltipPopup>
-      </Tooltip>
-
-      <Sheet open={open} onOpenChange={setOpen}>
-        <SheetPopup side="right" layer="dialog" className="w-full max-w-md">
-          <SheetHeader>
-            <SheetTitle>
-              <span className="inline-flex min-w-0 items-center gap-2">
-                <ListTodoIcon className="size-4 shrink-0 text-muted-foreground" />
-                <span className="truncate">{props.projectName}</span>
-              </span>
-            </SheetTitle>
-            <SheetDescription>
-              <T>Capture deferred ideas and pinned memory notes for this project.</T>
-            </SheetDescription>
-          </SheetHeader>
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-4 pb-4">
-            <ProjectTodosSection
-              environmentId={props.environmentId}
-              projectId={props.projectId}
-              projectName={props.projectName}
-              sourceThreadId={props.threadId}
-              compact
-              onAfterDispatch={() => setOpen(false)}
-            />
-          </div>
-        </SheetPopup>
-      </Sheet>
-    </>
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            type="button"
+            size="icon-xs"
+            variant="ghost"
+            aria-label={gt`Project todos & memory`}
+            onClick={() =>
+              useRightPanelStore
+                .getState()
+                .open(scopeThreadRef(props.environmentId, props.threadId), "project-todos")
+            }
+          />
+        }
+      >
+        <ListTodoIcon className="size-3.5" />
+      </TooltipTrigger>
+      <TooltipPopup side="bottom">
+        <T>Project todos & memory</T>
+      </TooltipPopup>
+    </Tooltip>
   );
 }
 

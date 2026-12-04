@@ -77,6 +77,14 @@ export const layerEnvironmentAuth = (prefix: string) =>
     Layer.fresh,
   );
 
+type ServePeerMachineLayer = Layer.Layer<
+  | ServerConfig.ServerConfig
+  | TailscaleHost.TailscaleHost
+  | PeerTailnetTlsServer.PeerTailnetTlsEndpoint,
+  never,
+  ServerConfig.ServerConfig
+>;
+
 /**
  * The environment a link points at, as it runs: its descriptor, MCP OAuth,
  * and `/mcp` with `tools` behind the real client authenticator, on a real
@@ -95,13 +103,7 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
   base?: Context.Context<
     ServerConfig.ServerConfig | ServerSecretStore.ServerSecretStore | AssetSigner.AssetSigner
   >,
-  machine: Layer.Layer<
-    | ServerConfig.ServerConfig
-    | TailscaleHost.TailscaleHost
-    | PeerTailnetTlsServer.PeerTailnetTlsEndpoint,
-    never,
-    ServerConfig.ServerConfig
-  > = Layer.empty,
+  machine: ServePeerMachineLayer = Layer.empty as unknown as ServePeerMachineLayer,
 ) =>
   Effect.gen(function* () {
     const descriptor = yield* Ref.make(initial);

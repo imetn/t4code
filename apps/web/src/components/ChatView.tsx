@@ -1584,6 +1584,19 @@ export default function ChatView(props: ChatViewProps) {
   const serverConfig = activeThread
     ? (activeEnvironment?.serverConfig ?? null)
     : (primaryEnvironment?.serverConfig ?? null);
+  const projectTodosAvailable =
+    activeProject !== null && !activeProjectIsScratch
+      ? serverConfig?.environment.capabilities.projectTodos === true
+      : false;
+  const projectTodosDisabledReason = projectTodosAvailable
+    ? null
+    : serverConfig?.environment.capabilities.projectTodos === true
+      ? gt`Select a project to view and capture its todos and memory notes.`
+      : gt`Project todos unavailable on this host`;
+  const addProjectTodosStable = useStableCallback(() => {
+    if (!activeThreadRef || !projectTodosAvailable) return;
+    useRightPanelStore.getState().open(activeThreadRef, "project-todos");
+  });
   const providerEnvironmentId = (activeThread ? activeEnvironment : primaryEnvironment)
     ?.environmentId;
   const gitCwd = activeProject
@@ -3914,6 +3927,10 @@ export default function ChatView(props: ChatViewProps) {
             : undefined,
       }}
       issuesSupported={serverConfig?.environment.capabilities.issues === true}
+      projectTodos={{
+        projectId: activeProject?.id ?? null,
+        projectName: activeProject?.title ?? null,
+      }}
       files={{
         projectId: activeProject?.id,
         projectName: activeProject?.title ?? null,
@@ -4843,6 +4860,9 @@ export default function ChatView(props: ChatViewProps) {
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
+          onAddProjectTodos={addProjectTodosStable}
+          projectTodosAvailable={projectTodosAvailable}
+          projectTodosDisabledReason={projectTodosDisabledReason}
           browserAvailable={canOperatePreview && browserAvailable}
           terminalAvailable={activeProject !== null && canOperateTerminal}
           diffAvailable={diffAvailable}

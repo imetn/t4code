@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - Drives git and patch application with synchronous Node APIs and prints a summary.
 // Audits upstream commits, batch-applies clean commits, and partitions the rest into disjoint buckets.
 // Usage: vp run t4:sync-prep -- [start..end] [--apply] [--include-clean-locked] [--commit] [--buckets=N] [--out=<dir>] [--json]
 import * as NodeChildProcess from "node:child_process";

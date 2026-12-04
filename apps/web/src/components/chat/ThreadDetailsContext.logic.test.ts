@@ -44,7 +44,7 @@ describe("ThreadDetailsContext.logic", () => {
     );
 
     expect(view).not.toBeNull();
-    expect(view!.isNativeBreakdown).toBe(true);
+    expect(view!.isEstimatedBreakdown).toBe(false);
     expect(view!.usedPercent).toBe(44);
     expect(view!.autoCompactTickPercent).toBeCloseTo(86.25, 2);
     expect(view!.tokensUntilAutoCompact).toBe(101_100);
@@ -69,7 +69,7 @@ describe("ThreadDetailsContext.logic", () => {
     ]);
   });
 
-  it("omits estimated breakdown segments for providers without native categories", () => {
+  it("renders estimated breakdown segments for providers without native categories", () => {
     const view = buildContextBreakdownView(
       {
         source: "estimated",
@@ -81,7 +81,7 @@ describe("ThreadDetailsContext.logic", () => {
           { id: "messages", name: "Messages", tokens: 78_000, kind: "used" },
           { id: "free_space", name: "Free space", tokens: 122_000, kind: "free" },
         ],
-        mcpTools: [],
+        mcpTools: [{ name: "mcp__linear__list_issues", serverName: "linear" }],
         memoryFiles: [{ path: "/repo/AGENTS.md", type: "Project", tokens: 1_200 }],
         skills: [{ name: "review", source: "project" }],
       },
@@ -89,12 +89,15 @@ describe("ThreadDetailsContext.logic", () => {
     );
 
     expect(view).not.toBeNull();
-    expect(view!.isNativeBreakdown).toBe(false);
+    expect(view!.isEstimatedBreakdown).toBe(true);
     expect(view!.usedPercent).toBe(39);
-    expect(view!.barSegments).toEqual([]);
-    expect(view!.usedRows).toEqual([]);
-    expect(view!.spaceRows).toEqual([]);
+    expect(view!.barSegments.map((seg) => seg.id)).toEqual(["messages"]);
+    expect(view!.usedRows.map((row) => row.id)).toEqual(["messages"]);
+    expect(view!.spaceRows.map((row) => row.id)).toEqual(["free_space"]);
     expect(view!.deferredRows).toEqual([]);
+    expect(view!.groupedMcpTools.map((group) => [group.serverName, group.tools.length])).toEqual([
+      ["linear", 1],
+    ]);
   });
 
   it("hides autocompact countdown and tick when auto-compact is disabled", () => {

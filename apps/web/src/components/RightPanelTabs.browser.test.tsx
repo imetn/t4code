@@ -152,7 +152,10 @@ const BROWSER_SURFACE: RightPanelSurface = {
 };
 const DIFF_SURFACE: RightPanelSurface = { id: "diff", kind: "diff" };
 
-function panel(activeSurface: RightPanelSurface) {
+function panel(
+  activeSurface: RightPanelSurface,
+  surfaceList: RightPanelSurface[] = [BROWSER_SURFACE, DIFF_SURFACE],
+) {
   const noop = () => {};
   const props: RightPanelTabsProps = {
     mode: "inline",
@@ -165,7 +168,7 @@ function panel(activeSurface: RightPanelSurface) {
       isWeb: true,
       isDesktop: false,
     }),
-    surfaces: [BROWSER_SURFACE, DIFF_SURFACE],
+    surfaces: surfaceList,
     environmentId: EnvironmentId.make("environment-local"),
     activeSurfaceId: activeSurface.id,
     pendingSurfaceIds: new Set(),
@@ -400,6 +403,28 @@ describe("add surface launcher", () => {
     expect(page.getByRole("menu").query()).toBeNull();
   });
 
+  it("offers project todos in the Add menu", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const onAddProjectTodos = vi.fn();
+    await using _screen = await render(
+      <RightPanelTabs
+        {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
+        open
+        keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+        onAddProjectTodos={onAddProjectTodos}
+        projectTodosAvailable
+      >
+        {null}
+      </RightPanelTabs>,
+    );
+
+    await page.getByRole("button", { name: "Add panel surface" }).click();
+    const item = page.getByRole("menuitem", { name: /Project todos/ });
+    await expect.element(item).toBeVisible();
+    await item.click();
+    expect(onAddProjectTodos).toHaveBeenCalledTimes(1);
+  });
+
   it("ignores launcher shortcuts and Mod+T while a fallback context menu is open", async () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     const onAddFiles = vi.fn();
@@ -468,5 +493,16 @@ describe("add surface launcher", () => {
       expect(onAddFiles).toHaveBeenCalledTimes(1);
     });
     await expect.element(menu).not.toBeInTheDocument();
+  });
+});
+
+describe("surface titles", () => {
+  it("titles the project todos surface", async () => {
+    const todos: RightPanelSurface = { id: "project-todos", kind: "project-todos" };
+    await using _screen = await render(panel(todos, [todos]));
+
+    await expect
+      .element(page.getByRole("button", { name: "Project todos", exact: true }))
+      .toBeVisible();
   });
 });

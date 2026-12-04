@@ -6,12 +6,6 @@ import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-/** One tool call's declared failure code, written by its handler. */
-export const ToolCallFailure = Context.Reference<{ code?: string } | undefined>(
-  "t3/mcp/ToolCallFailure",
-  { defaultValue: () => undefined },
-);
-
 const isOrchestratorFailure = Schema.is(OrchestratorMcpFailure);
 
 /**

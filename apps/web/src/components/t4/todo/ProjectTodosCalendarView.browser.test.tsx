@@ -1,3 +1,5 @@
+import "~/index.css";
+
 import {
   buildProjectTodoSummaryDispatchPrompt,
   localCalendarDayKey,
@@ -261,6 +263,29 @@ describe("ProjectTodosCalendarView", () => {
       });
     } finally {
       mockItems.pop();
+    }
+  });
+
+  it("keeps the day sheet clear of the desktop window controls", async () => {
+    // The desktop window draws minimize/maximize/close over the top-right strip.
+    document.documentElement.classList.add("wco");
+    try {
+      await using _screen = await render(
+        <ProjectTodosCalendarView environmentId={ENV_ID} projectId={null} />,
+        { router: "/todos" },
+      );
+
+      await page.getByRole("button", { name: todayKey, exact: true }).click();
+      const close = page.getByRole("button", { name: "Close", exact: true });
+      await expect.element(close).toBeVisible();
+
+      const popup = document.querySelector<HTMLElement>('[data-slot="sheet-popup"]');
+      if (!popup) throw new Error("The day sheet did not render.");
+
+      expect(popup.getBoundingClientRect().top).toBeGreaterThanOrEqual(40);
+      expect(close.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(40);
+    } finally {
+      document.documentElement.classList.remove("wco");
     }
   });
 });

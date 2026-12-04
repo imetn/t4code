@@ -6022,7 +6022,12 @@ describe("OrchestratorMcpService provider resolution", () => {
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             getThreadRecords: () => Effect.succeed(parentProjection([])),
             interruptThread: (input) => {
-              calls.push({ runId: input.runId, followRestart: input.followRestart });
+              calls.push({
+                ...(input.runId === undefined ? {} : { runId: input.runId }),
+                ...(input.followRestart === undefined
+                  ? {}
+                  : { followRestart: input.followRestart }),
+              });
               return Effect.succeed({
                 type: "interrupt_requested" as const,
                 run: { id: continuationRunId, status: "running" } as never,

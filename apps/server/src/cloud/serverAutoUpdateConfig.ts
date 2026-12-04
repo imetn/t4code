@@ -23,6 +23,7 @@ export const SERVER_AUTO_UPDATE_DEFER_TERMINALS_ENV = "T3CODE_SERVER_AUTO_UPDATE
 const decodeModeOption = Schema.decodeUnknownOption(ServerAutoUpdateMode);
 const decodeAutoUpdateSettings = Schema.decodeUnknownEffect(ServerAutoUpdateSettings);
 const decodeAutoUpdateSettingsOption = Schema.decodeUnknownOption(ServerAutoUpdateSettings);
+const decodeUnknownJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 export class ServerAutoUpdateConfigFileError extends Schema.TaggedError<ServerAutoUpdateConfigFileError>()(
   "ServerAutoUpdateConfigFileError",
@@ -142,16 +143,16 @@ const readSettingsJsonObject = Effect.fn("cloud.server_auto_update.read_json")(f
     ),
   );
   if (raw.trim().length === 0) return {} as Record<string, unknown>;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (cause) {
-    return yield* new ServerAutoUpdateConfigFileError({
-      settingsPath,
-      reason: `${settingsPath} is not valid JSON.`,
-      cause,
-    });
-  }
+  const parsed = yield* decodeUnknownJson(raw).pipe(
+    Effect.mapError(
+      (cause) =>
+        new ServerAutoUpdateConfigFileError({
+          settingsPath,
+          reason: `${settingsPath} is not valid JSON.`,
+          cause,
+        }),
+    ),
+  );
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
     return yield* new ServerAutoUpdateConfigFileError({
       settingsPath,
@@ -212,6 +213,7 @@ export const updateServerAutoUpdateInSettingsFile = Effect.fn(
   );
   yield* writeFileStringAtomically({
     filePath: settingsPath,
+    // @effect-diagnostics-next-line globalJsonInEffect:off - The settings file keeps operator-readable pretty-printing.
     contents: `${JSON.stringify(nextDocument, null, 2)}\n`,
   }).pipe(
     Effect.mapError(

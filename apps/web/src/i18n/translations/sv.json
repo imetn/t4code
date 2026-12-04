@@ -10488,6 +10488,8 @@
   "3c69e8ba31585237": [["value"], " tokens"],
   "8db0c0c4b2716d39": "Uppdatera kontextfördelning",
   "55da8e860c27f213": [["tokens"], " till autokomprimering"],
+  "9f8071f2f25f4896": "Uppskattat",
+  "892a4d12b0bc6532": "Beräknat från rapporterad tokenanvändning; den här leverantören har ingen kontextuppdelning per kategori.",
   "ab785b397bd192e9": "MCP-verktyg",
   "92c58b5c7f289b45": "Minnesfiler",
   "4ebad3a0708124a9": "Färdigheter",
@@ -13416,7 +13418,6 @@
   "904fe8fd1930af4f": "Öppna den igen",
   "7e9bfc5116140d9e": "Använd utan projekt",
   "27642c7640321f3b": "Kunde inte öppna den länkade prompten",
-  "261991dd979b4b5a": "Kunde inte kopiera promptlänken",
   "c677c4eeee78cf78": "Den här prompten hade dolda tecken och kan vara skadlig",
   "19abc2b1ac4dbf6e": "Prompt tillagd från en länk",
   "eaf174bab9eb655f": "Läs den innan du skickar.",
@@ -22939,7 +22940,8 @@
   "a26b699cd945153a": "Add a project on a T4 Code host first to capture project todos.",
   "8928308a1dc67c10": "You do not have permission to create todos in this environment.",
   "5e215808ee0d6112": "Project todos & memory",
-  "794f9ed42399b431": "Capture deferred ideas and pinned memory notes for this project.",
+  "07c84812340c4676": "Select a project to view and capture its todos and memory notes.",
+  "7c49d01b0a0d6a05": "Project todos unavailable on this host",
   "d23f1cc8495348b1": "Quick capture project todo",
   "3f0caedd62885762": "Unfinished",
   "e63cb2fd9e4a1df9": "No unfinished todos in this range.",
@@ -22958,5 +22960,7 @@
   "8cd580f0e5bd5c8e": "Group by day",
   "f77f2efe3ef7b2d3": "Group by status",
   "25e5450dd59f93df": "All",
-  "7a4041f8a9b415ed": "No todos or memory notes recorded in this month."
+  "7a4041f8a9b415ed": "No todos or memory notes recorded in this month.",
+  "a3a757da09429992": "Bakgrundsarbete",
+  "8464aaadfb90bbfd": "Stoppa bakgrundsarbetet"
 }

@@ -41,6 +41,7 @@ import { useProject, useServerConfigs } from "../../state/entities";
 import { filesystemEnvironment } from "../../state/filesystem";
 import { useEnvironmentQuery } from "../../state/query";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
+import { ThreadBackgroundWorkPanel } from "./ThreadBackgroundWorkPanel";
 import { cn } from "../../lib/utils";
 import { CheckIcon, FolderIcon, SlidersHorizontalIcon } from "lucide-react";
 import { StartTruncatedPath } from "../StartTruncatedPath";
@@ -365,6 +366,13 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
 
               {density === "full" && !props.draftId && visible.servers ? (
                 <ThreadServersPanel environmentId={props.environmentId} threadId={props.threadId} />
+              ) : null}
+
+              {density === "full" && !props.draftId && visible.backgroundWork ? (
+                <ThreadBackgroundWorkPanel
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                />
               ) : null}
 
               {density === "full" && !props.draftId && visible.automations ? (

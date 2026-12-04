@@ -47,7 +47,6 @@ export function resolveAntigravityCliUsageAutoIntervalMs(
     : DEFAULT_ANTIGRAVITY_CLI_USAGE_AUTO_INTERVAL_MINUTES;
   return minutes * 60_000;
 }
-export const ANTIGRAVITY_CLI_USAGE_PRINT_TIMEOUT = "20s";
 export const ANTIGRAVITY_CLI_USAGE_PROCESS_TIMEOUT_MS = 25_000;
 export const ANTIGRAVITY_CLI_USAGE_MAX_OUTPUT_BYTES = 512 * 1024;
 
@@ -348,7 +347,11 @@ export const makeAntigravityCliUsageProbe = Effect.fn("makeAntigravityCliUsagePr
     readonly usageProbeMode: AntigravitySettings["usageProbeMode"];
     readonly usageProbeIntervalMinutes?: AntigravitySettings["usageProbeIntervalMinutes"];
     readonly authMethod: AntigravitySettings["authMethod"];
-    readonly prepareSpawn: Effect.Effect<AntigravityCliUsageSpawnConfig, unknown, Scope.Scope>;
+    readonly prepareSpawn: Effect.Effect<
+      AntigravityCliUsageSpawnConfig,
+      ProviderSetupError,
+      Scope.Scope
+    >;
     readonly withProcess?: <A, E, R>(
       stop: Effect.Effect<void>,
       task: Effect.Effect<A, E, R>,
@@ -565,14 +568,14 @@ export const makeAntigravityCliUsageProbe = Effect.fn("makeAntigravityCliUsagePr
           Effect.catch((error) =>
             // Sign-in / sign-out in progress: do not trip cooldown or overwrite published limits.
             isProviderSetupError(error)
-              ? Effect.succeed(undefined)
+              ? Effect.undefined
               : Effect.succeed(makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" })),
           ),
         );
       }).pipe(
         Effect.scoped,
-        Effect.catch(() =>
-          Effect.succeed(makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" })),
+        Effect.orElseSucceed(() =>
+          makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" }),
         ),
       );
 

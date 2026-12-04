@@ -76,6 +76,7 @@ Each entry uses `<!-- t4-lock: <id> -->` and explicit path prefixes/files so `sc
   - `apps/web/src/routes/_chat.todos.tsx`
 - **Non-Negotiable Invariants**:
   - Isolated per-project todos & pinned notes with dedicated MCP tools (`project_todo_list`, `project_todo_read`, `project_todo_add`, `project_todo_update`), full-screen month calendar view, timeline view, and native header integration.
+  - The chat header's **Project todos & memory** button opens the project's section as a per-thread **right-panel tab** (`project-todos` surface, titled `Project todos`, `ListTodoIcon`) beside the thread instead of a floating sheet; the narrow-screen right panel sheet hosts the same tab. The calendar day detail sheet stays a sheet and, under the desktop window-controls overlay (`wco:`), stops below `--workspace-topbar-height` so its close button never sits under the window's close button.
 
 ### 3. Task Board (`/board`) Split-Pane Chat, Utility Shortcuts & Citation Badges
 
@@ -283,7 +284,7 @@ Each entry uses `<!-- t4-lock: <id> -->` and explicit path prefixes/files so `sc
   - `apps/web/src/components/chat/useThreadInspector.ts`
   - `apps/web/src/components/chat/ThreadDetailsPanel.tsx`
 - **Non-Negotiable Invariants**:
-  - Right-sidebar `Context` row aligns with official `ThreadDetailsControl` (`h-8`, `13px`, `16px` rotating `>` → `v` disclosure chevron): providers with native breakdowns (`source === "provider"`, e.g. Claude / Kiro) show a multi-segment color-coded context bar even while collapsed (event-driven with server-side idle snapshot caching in `ThreadInspector`), and expand inline without duplicating the progress bar to display grouped active / space / deferred rows, expandable MCP tools / Memory files / Skills inventories, and `{tokens} until auto-compact` + `Compact session` actions; providers without native classification stay a clean non-expandable single row without fabricated categories or an expand chevron.
+  - Right-sidebar `Context` row aligns with official `ThreadDetailsControl` (`h-8`, `13px`, `16px` rotating `>` → `v` disclosure chevron): providers with native breakdowns (`source === "provider"`, e.g. Claude / Kiro) show a multi-segment color-coded context bar even while collapsed (event-driven with server-side idle snapshot caching in `ThreadInspector`), and expand inline without duplicating the progress bar to display grouped active / space / deferred rows, expandable MCP tools / Memory files / Skills inventories, and `{tokens} until auto-compact` + `Compact session` actions; providers without native classification (e.g. Codex / Pi) expand the same way from the `estimated` breakdown built by `ThreadInspector` (last-turn `Input` / `Cached input` / `Output` / `Reasoning`, plus `Free space` / `Autocompact buffer`), render it in the collapsed bar as segments, and tag the expanded header with an `Estimated` badge + tooltip so estimated rows are never mistaken for native per-category data, alongside their MCP tools / Memory files / Skills inventories when the provider reports them.
   - Right-sidebar `Connectors` row shares the identical `h-8` / `16px` `>` → `v` disclosure control and opens per-server status, reconnect (`provider.mcp.reconnect`), enable/disable toggle (`provider.mcp.toggle`), and OAuth sign-in actions.
   - Right-sidebar `Usage limits` keeps the official monochrome dark/gray bar + pace tick + click-to-`/usage` navigation, automatically falls back to connected peer environments' readable limits when the local environment has none, filters Antigravity windows by the active model, orders windows consistently, and honors `hiddenLimitWindows` configured on `/usage`.
 
@@ -813,3 +814,17 @@ Each entry uses `<!-- t4-lock: <id> -->` and explicit path prefixes/files so `sc
 - **Non-Negotiable Invariants**:
   - `apps/web/src/t4-overrides.css` sets `user-select: none` on `html, body` and interactive chrome (`button`, `[role="button"]`, `[role="tab"]`, `[role="menuitem"]`, `[role="option"]`, `kbd`) inside `@layer base` so app UI chrome feels native rather than web-selectable, while Tailwind utilities (`select-none`, `select-text`) and unlayered rules in `index.css` still take precedence without `!important`.
   - Selectable content surfaces remain explicitly `user-select: text`: text inputs/textareas/`contenteditable`/`.composer-tiptap`/`.ProseMirror`, `.chat-markdown`, `[data-assistant-citation-source]`, `article`, `diffs-container` (so `@pierre/diffs` Shadow DOM inherits selectable text), `[data-preview-row]`, `pre`, non-control `code`, non-sidebar `[data-slot="alert-description"]`, interactive file-path tooltips (`MarkdownFileLink`, `ComposerPromptEditorTiptap`, `UserMessageContextChips`), revealed `RedactedSensitiveText`, command outputs, queued message previews, plain-text PR comments, file preview Select-All containers (`VirtualTablePreview`, `ChunkedMarkdown`, `BinaryViewer`), and Project Todo body previews.
+
+### 43. Thread Details Background Work Roster
+
+<!-- t4-lock: thread-details-background-work -->
+
+- **Status**: `Locked`
+- **Surfaces**: Web, Desktop
+- **Protected Paths**:
+  - `apps/web/src/components/chat/ThreadBackgroundWorkPanel.tsx`
+  - `apps/web/src/components/chat/threadDetailsItems.ts`
+- **Non-Negotiable Invariants**:
+  - The right-sidebar thread details card (`会话详情`) shows a **Background work** section (item id `backgroundWork`, default on, toggleable from **Choose what to show** and **Settings → Appearance → Thread details**) for started server threads in full density, listing the agent's pending background subagents / commands / monitors / background tasks from the live `pendingBackgroundTasks` roster (`useQuietThreadProjection` + `deriveThreadPendingBackgroundTasks`), each with a kind icon, label, `Waiting` / `Running` state, and a live elapsed timer.
+  - Every row carries its own red **Stop** (not a section header action): a subagent row stops that subagent through `threadEnvironment.interruptTurn` with its `subagentId`, while command / monitor / background-task rows interrupt their live run when one owns the task and otherwise stop the thread's remaining background work. Stop stays disabled without operate permission, while a previous Stop is still settling, and for whole-thread stops while a live agent run owns its own Stop.
+  - Each row expands in place to show the command, live command output while the command runs on servers with output streaming, and **Open subagent** for subagents.

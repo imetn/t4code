@@ -854,7 +854,10 @@ describe("composer rich text document model", () => {
 
   it("round-trips a code block closed by an indented CommonMark fence without swallowing following prose", () => {
     const stored = "~~~js\nx\n  ~~~\noutside";
-    const doc = buildDoc(stored);
+    const doc = ProseMirrorNode.fromJSON(
+      schema,
+      buildDocJson(stored, (name) => ({ label: name, description: null })),
+    );
     expect(doc.childCount).toBe(2);
     expect(doc.child(0).type.name).toBe("codeBlock");
     expect(doc.child(1).type.name).toBe("paragraph");

@@ -6,6 +6,7 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import type { CommandLine } from "effect/process";
 
 import {
   buildAntigravityCliUsageSpawnInput,
@@ -94,7 +95,7 @@ interface FakeProcessReply {
 const makeFakeSpawner = (
   replies: Ref.Ref<FakeProcessReply>,
   spawned: Ref.Ref<
-    ReadonlyArray<{ readonly command: string; readonly args: ReadonlyArray<string> }>
+    ReadonlyArray<{ readonly command: string; readonly args: ReadonlyArray<CommandLine.Word> }>
   >,
 ) =>
   ChildProcessSpawner.make(
@@ -108,8 +109,7 @@ const makeFakeSpawner = (
       const reply = yield* Ref.get(replies);
       const encode = (text: string) =>
         text.length === 0 ? Stream.empty : Stream.succeed(new TextEncoder().encode(text));
-      const handle = {
-        [ChildProcessSpawner.HandleTypeId]: ChildProcessSpawner.HandleTypeId,
+      return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(12345),
         stdin: Sink.drain,
         stdout: reply.hang ? Stream.never : encode(reply.stdout ?? ""),
@@ -122,8 +122,8 @@ const makeFakeSpawner = (
         kill: () => Effect.void,
         getInputFd: () => Sink.drain,
         getOutputFd: () => Stream.empty,
-      } as unknown as ChildProcessSpawner.ChildProcessHandle;
-      return handle;
+        unref: Effect.succeed<ChildProcessSpawner.Reref>(Effect.void),
+      });
     }),
   );
 
@@ -303,7 +303,10 @@ describe("makeAntigravityCliUsageProbe", () => {
       Effect.gen(function* () {
         const replies = yield* Ref.make<FakeProcessReply>({ stdout: VALID_USAGE_JSON });
         const spawned = yield* Ref.make<
-          ReadonlyArray<{ readonly command: string; readonly args: ReadonlyArray<string> }>
+          ReadonlyArray<{
+            readonly command: string;
+            readonly args: ReadonlyArray<CommandLine.Word>;
+          }>
         >([]);
         const spawner = makeFakeSpawner(replies, spawned);
 
@@ -350,7 +353,10 @@ describe("makeAntigravityCliUsageProbe", () => {
       Effect.gen(function* () {
         const replies = yield* Ref.make<FakeProcessReply>({ stdout: VALID_USAGE_JSON });
         const spawned = yield* Ref.make<
-          ReadonlyArray<{ readonly command: string; readonly args: ReadonlyArray<string> }>
+          ReadonlyArray<{
+            readonly command: string;
+            readonly args: ReadonlyArray<CommandLine.Word>;
+          }>
         >([]);
         const spawner = makeFakeSpawner(replies, spawned);
         const context = { version: "1.5.15", authenticated: true };
@@ -434,7 +440,7 @@ describe("makeAntigravityCliUsageProbe", () => {
     Effect.gen(function* () {
       const replies = yield* Ref.make<FakeProcessReply>({ stdout: VALID_USAGE_JSON });
       const spawned = yield* Ref.make<
-        ReadonlyArray<{ readonly command: string; readonly args: ReadonlyArray<string> }>
+        ReadonlyArray<{ readonly command: string; readonly args: ReadonlyArray<CommandLine.Word> }>
       >([]);
       const spawner = makeFakeSpawner(replies, spawned);
 
@@ -469,7 +475,10 @@ describe("makeAntigravityCliUsageProbe", () => {
           stdout: JSON.stringify({ status: "SUCCESS", num_turns: 1, response: "Quota info..." }),
         });
         const spawned = yield* Ref.make<
-          ReadonlyArray<{ readonly command: string; readonly args: ReadonlyArray<string> }>
+          ReadonlyArray<{
+            readonly command: string;
+            readonly args: ReadonlyArray<CommandLine.Word>;
+          }>
         >([]);
         const spawner = makeFakeSpawner(replies, spawned);
 
@@ -516,7 +525,7 @@ describe("makeAntigravityCliUsageProbe", () => {
         stderr: "transient network error",
       });
       const spawned = yield* Ref.make<
-        ReadonlyArray<{ readonly command: string; readonly args: ReadonlyArray<string> }>
+        ReadonlyArray<{ readonly command: string; readonly args: ReadonlyArray<CommandLine.Word> }>
       >([]);
       const spawner = makeFakeSpawner(replies, spawned);
 
@@ -551,7 +560,10 @@ describe("makeAntigravityCliUsageProbe", () => {
       Effect.gen(function* () {
         const replies = yield* Ref.make<FakeProcessReply>({ stdout: VALID_USAGE_JSON });
         const spawned = yield* Ref.make<
-          ReadonlyArray<{ readonly command: string; readonly args: ReadonlyArray<string> }>
+          ReadonlyArray<{
+            readonly command: string;
+            readonly args: ReadonlyArray<CommandLine.Word>;
+          }>
         >([]);
         const spawner = makeFakeSpawner(replies, spawned);
         const signingIn = yield* Ref.make(true);
@@ -590,7 +602,10 @@ describe("makeAntigravityCliUsageProbe", () => {
     () =>
       Effect.gen(function* () {
         const spawned = yield* Ref.make<
-          ReadonlyArray<{ readonly command: string; readonly args: ReadonlyArray<string> }>
+          ReadonlyArray<{
+            readonly command: string;
+            readonly args: ReadonlyArray<CommandLine.Word>;
+          }>
         >([]);
         const spawner = ChildProcessSpawner.make(
           Effect.fnUntraced(function* (command) {
@@ -600,8 +615,7 @@ describe("makeAntigravityCliUsageProbe", () => {
                 { command: command.command, args: [...command.args] },
               ]);
             }
-            return {
-              [ChildProcessSpawner.HandleTypeId]: ChildProcessSpawner.HandleTypeId,
+            return ChildProcessSpawner.makeHandle({
               pid: ChildProcessSpawner.ProcessId(12345),
               stdin: Sink.drain,
               stdout: Stream.concat(
@@ -619,7 +633,8 @@ describe("makeAntigravityCliUsageProbe", () => {
               kill: () => Effect.void,
               getInputFd: () => Sink.drain,
               getOutputFd: () => Stream.empty,
-            } as unknown as ChildProcessSpawner.ChildProcessHandle;
+              unref: Effect.succeed<ChildProcessSpawner.Reref>(Effect.void),
+            });
           }),
         );
 
@@ -640,7 +655,7 @@ describe("makeAntigravityCliUsageProbe", () => {
     Effect.gen(function* () {
       const replies = yield* Ref.make<FakeProcessReply>({ stdout: VALID_USAGE_JSON });
       const spawned = yield* Ref.make<
-        ReadonlyArray<{ readonly command: string; readonly args: ReadonlyArray<string> }>
+        ReadonlyArray<{ readonly command: string; readonly args: ReadonlyArray<CommandLine.Word> }>
       >([]);
       const persisted = yield* Ref.make<ReadonlyArray<AntigravityCliUsageQuarantine | null>>([]);
       const spawner = makeFakeSpawner(replies, spawned);

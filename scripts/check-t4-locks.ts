@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - Audits git output with synchronous Node APIs and prints a report.
 // Audits git changes against T4_CUSTOMIZATIONS.md, validates locked paths exist, and checks t4-overrides.css.
 // Usage: vp run check:t4-locks [range] [--summary] [--strict]
 import * as NodeChildProcess from "node:child_process";

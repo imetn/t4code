@@ -4,6 +4,7 @@ import * as NodeHttp from "node:http";
 import * as NodeHttps from "node:https";
 import type * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
+import type * as NodeStream from "node:stream";
 import * as NodeTls from "node:tls";
 
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
@@ -325,19 +326,19 @@ export class PeerTailnetHttpClientFactory extends Context.Service<
       readonly certSha256: string;
     }) => Effect.Effect<HttpClient.HttpClient>;
   }
->()("t3/peer/PeerTailnetHttpClientFactory") {}
+>()("t3/peer/tailnetRoute/PeerTailnetHttpClientFactory") {}
 
 class RefusingPlainHttpAgent extends NodeHttp.Agent {
   override createConnection(
     _options: NodeHttp.ClientRequestArgs,
-    callback?: (err: Error | null, socket?: NodeTls.TLSSocket) => void,
-  ): NodeTls.TLSSocket | undefined {
+    callback?: (err: Error | null, stream: NodeStream.Duplex) => void,
+  ): NodeStream.Duplex | null | undefined {
     const error = Object.assign(
       new Error("Pinned Tailscale peer-link client refuses plain HTTP."),
       { code: "ERR_T4_TAILNET_HTTPS_REQUIRED" },
     );
     if (callback !== undefined) {
-      callback(error);
+      callback(error, undefined as unknown as NodeStream.Duplex);
       return undefined;
     }
     throw error;
@@ -519,6 +520,7 @@ export class PinnedTailnetHttpsAgent extends NodeHttps.Agent {
     };
     const agent = this;
     const wrappedDestroy: NodeHttp.ClientRequest["destroy"] = function (
+      this: NodeHttp.ClientRequest,
       ...args: Parameters<NodeHttp.ClientRequest["destroy"]>
     ) {
       detach();
@@ -829,14 +831,14 @@ export class PinnedTailnetHttpsAgent extends NodeHttps.Agent {
 
   override createConnection(
     options: NodeHttps.RequestOptions,
-    callback?: (err: Error | null, socket?: NodeTls.TLSSocket) => void,
-  ): NodeTls.TLSSocket | undefined {
+    callback?: (err: Error | null, stream: NodeStream.Duplex) => void,
+  ): NodeStream.Duplex | null | undefined {
     const pendingBinding = this.activeHandshakeBinding;
     this.activeHandshakeBinding = undefined;
     const failImmediate = (error: Error) => {
       pendingBinding?.clearAssignedListeners();
       if (callback !== undefined) {
-        callback(error);
+        callback(error, undefined as unknown as NodeStream.Duplex);
         return undefined;
       }
       throw error;
@@ -865,13 +867,24 @@ export class PinnedTailnetHttpsAgent extends NodeHttps.Agent {
     }
 
     const expectedSha256 = this.expectedSha256;
-    const socket = NodeTls.connect({
-      ...options,
-      // Certificate trust is enforced via exact SHA-256 leaf pinning below, never system CAs.
+    // Only the dial details matter: trust is enforced by exact SHA-256 leaf pinning below, never
+    // system CAs, and the request's own TLS options are never used to override the pin.
+    const dialOptions: NodeTls.ConnectionOptions = {
       rejectUnauthorized: false,
       checkServerIdentity: () => undefined,
       minVersion: "TLSv1.2",
-    });
+      ...(typeof options.host !== "string" ? {} : { host: options.host }),
+      ...(typeof options.hostname !== "string" ? {} : { hostname: options.hostname }),
+      ...(typeof options.port === "number" ? { port: options.port } : {}),
+      ...(options.localAddress === undefined ? {} : { localAddress: options.localAddress }),
+      ...(options.localPort === undefined ? {} : { localPort: options.localPort }),
+      ...(options.family === undefined ? {} : { family: options.family }),
+      ...(options.socketPath === undefined ? {} : { socketPath: options.socketPath }),
+      ...(options.lookup === undefined ? {} : { lookup: options.lookup }),
+      ...(options.timeout === undefined ? {} : { timeout: options.timeout }),
+      ...(typeof options.servername !== "string" ? {} : { servername: options.servername }),
+    };
+    const socket = NodeTls.connect(dialOptions);
     this.pendingSockets.add(socket);
 
     let settled = false;
@@ -896,6 +909,7 @@ export class PinnedTailnetHttpsAgent extends NodeHttps.Agent {
       socket.destroy(error);
       finish(error);
     };
+    // @effect-diagnostics-next-line globalTimers:off -- Agent.createConnection is synchronous; a native timer is the only handshake timeout available here.
     const handshakeTimer = setTimeout(() => {
       if (settled) return;
       const error = Object.assign(new Error("Peer Tailscale TLS handshake timed out."), {
@@ -960,7 +974,7 @@ export class PinnedTailnetHttpsAgent extends NodeHttps.Agent {
       this.pendingSockets.delete(socket);
       detachRequest();
       pendingBinding?.clearAssignedListeners();
-      callback?.(error, verified);
+      callback?.(error, verified as NodeStream.Duplex);
       this.checkDrained();
     };
 
@@ -1060,7 +1074,6 @@ export const makeLiveTailnetHttpClientFactory = Effect.gen(function* () {
       );
       liveAgents.add(httpsAgent);
       const agentService = {
-        [NodeHttpClient.HttpAgentTypeId]: NodeHttpClient.HttpAgentTypeId,
         http: refusingHttp,
         https: httpsAgent,
       } satisfies NodeHttpClient.HttpAgent["Service"];

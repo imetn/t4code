@@ -84,6 +84,7 @@ const RELAY_URL_CACHE_TTL_MS = 60_000;
 
 /** The redirect registered for a link. Nothing ever listens there: the code comes back in the response. */
 const LINK_REDIRECT_URI = "http://127.0.0.1/t3code-peer-link";
+const isPeerLinkError = Schema.is(PeerLinkError);
 /**
  * How long a peer's descriptor or MCP handshake may take before a route counts
  * as unreachable. A tailnet or relayed route to a machine that is waking up takes longer.
@@ -1055,8 +1056,7 @@ const make = Effect.gen(function* () {
       )
       .pipe(
         Effect.catchIf(
-          (error): error is Exclude<typeof error, PeerLinkError> =>
-            !(error instanceof PeerLinkError),
+          (error): error is Exclude<typeof error, PeerLinkError> => !isPeerLinkError(error),
           failStorage,
         ),
         Effect.onError(() => secrets.remove(secretName).pipe(Effect.ignore)),

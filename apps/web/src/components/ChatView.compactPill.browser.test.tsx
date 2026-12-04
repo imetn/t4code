@@ -9,6 +9,7 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import "~/index.css";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { isMacPlatform } from "~/lib/utils";
 import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
@@ -92,7 +93,8 @@ it("uses a single-line pill in narrow viewports and lifts to show model + effort
   expect(surface()!.getBoundingClientRect().height).toBeGreaterThan(pillHeight + 20);
 
   // Clearing back to empty returns cleanly to the compact single-line pill.
-  await userEvent.keyboard("{Meta>}a{/Meta}{Backspace}");
+  const selectAllModifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+  await userEvent.keyboard(`{${selectAllModifier}>}a{/${selectAllModifier}}{Backspace}`);
   await vi.waitFor(() => {
     expect(surface()?.getAttribute("data-chat-composer-pill")).toBe("true");
   });

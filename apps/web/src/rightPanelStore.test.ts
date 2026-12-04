@@ -58,6 +58,16 @@ describe("rightPanelStore", () => {
     );
   });
 
+  it("opens project todos as one tab per thread", () => {
+    const store = useRightPanelStore.getState();
+    store.open(refA, "project-todos");
+    store.open(refA, "project-todos");
+    const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(panel.isOpen).toBe(true);
+    expect(panel.activeSurfaceId).toBe("project-todos");
+    expect(panel.surfaces).toEqual([{ id: "project-todos", kind: "project-todos" }]);
+  });
+
   it("records single and bulk tab closes, newest first", () => {
     const store = useRightPanelStore.getState();
     const pr = pullRequestSurface({

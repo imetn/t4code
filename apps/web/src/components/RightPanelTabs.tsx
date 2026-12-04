@@ -49,6 +49,7 @@ import {
   FileDiff,
   Files,
   Globe2,
+  ListTodoIcon,
   MessagesSquare,
   Plus,
   TerminalSquare,
@@ -163,6 +164,10 @@ export interface RightPanelTabsProps {
   onAddDevice: () => void;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
+  /** Absent where project todos do not apply, such as the shared issues and pull request panels. */
+  onAddProjectTodos?: (() => void) | undefined;
+  projectTodosAvailable?: boolean;
+  projectTodosDisabledReason?: string | null;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -351,6 +356,9 @@ function RightPanelEmptyState(props: {
   onAddDevice: () => void;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
+  onAddProjectTodos?: (() => void) | undefined;
+  projectTodosAvailable: boolean;
+  projectTodosDisabledReason?: string | null;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -414,6 +422,20 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.pullRequests),
       onClick: props.onAddPullRequests,
     },
+    ...(props.onAddProjectTodos
+      ? [
+          {
+            label: msg("Project todos"),
+            icon: ListTodoIcon,
+            shortcut: "O",
+            available: props.projectTodosAvailable,
+            disabledReason:
+              props.projectTodosDisabledReason ??
+              messages(msg("Select a project to view and capture its todos and memory notes.")),
+            onClick: props.onAddProjectTodos,
+          },
+        ]
+      : []),
     {
       label: msg("Device"),
       description: msg("Watch an iOS Simulator or Android Emulator."),
@@ -613,6 +635,8 @@ function surfaceTitle(
       return resolve(msg("Diff"));
     case "files":
       return resolve(msg("Files"));
+    case "project-todos":
+      return resolve(msg("Project todos"));
     case "file":
       return surface.relativePath.slice(
         Math.max(surface.relativePath.lastIndexOf("/"), surface.relativePath.lastIndexOf("\\")) + 1,
@@ -705,6 +729,8 @@ function SurfaceIcon({
       return <FileDiff className="size-3 shrink-0" />;
     case "files":
       return <Files className="size-3 shrink-0" />;
+    case "project-todos":
+      return <ListTodoIcon className="size-3 shrink-0" />;
     case "file":
       return (
         <PierreEntryIcon
@@ -1227,6 +1253,20 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       disabledReason: messages(SURFACE_DISABLED_REASONS.pullRequests),
       onClick: props.onAddPullRequests,
     },
+    ...(props.onAddProjectTodos
+      ? [
+          {
+            label: msg("Project todos"),
+            icon: ListTodoIcon,
+            shortcut: "O",
+            available: props.projectTodosAvailable === true,
+            disabledReason:
+              props.projectTodosDisabledReason ??
+              messages(msg("Select a project to view and capture its todos and memory notes.")),
+            onClick: props.onAddProjectTodos,
+          },
+        ]
+      : []),
     {
       label: msg("Device"),
       icon: Smartphone,
@@ -1731,6 +1771,9 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
             onAddSideChat={props.onAddSideChat}
+            onAddProjectTodos={props.onAddProjectTodos}
+            projectTodosAvailable={props.projectTodosAvailable === true}
+            projectTodosDisabledReason={props.projectTodosDisabledReason ?? null}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}
             diffAvailable={props.diffAvailable}

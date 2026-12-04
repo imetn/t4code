@@ -3145,7 +3145,7 @@ export const layerWithOptions = (
                 ? projectionStore
                     .getRunningTurnContext(stall.threadId)
                     .pipe(Effect.orElseSucceed(() => undefined))
-                : Effect.succeed(undefined),
+                : Effect.undefined,
               hasPendingUserInteraction(stall.threadId).pipe(Effect.orElseSucceed(() => false)),
             ]);
 
@@ -3183,7 +3183,10 @@ export const layerWithOptions = (
             return;
           }
 
-          const messageId = yield* idAllocator.allocate.message({ threadId: stall.threadId });
+          const messageId = yield* idAllocator.allocate.message({
+            threadId: stall.threadId,
+            ordinal: (yield* projectionStore.getMessageCount(stall.threadId)) + 1,
+          });
           if (!isCommandStillActive()) return;
 
           const steerOutcome = yield* entry.exposedRuntime
