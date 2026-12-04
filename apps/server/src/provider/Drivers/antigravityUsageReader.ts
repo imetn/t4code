@@ -249,6 +249,21 @@ interface UsageCandidate {
   timestampQuality: number;
 }
 
+class AntigravityUsageWalkError extends Schema.TaggedError<AntigravityUsageWalkError>()(
+  "AntigravityUsageWalkError",
+  { directory: Schema.String, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return `Antigravity usage could not scan ${this.directory}.`;
+  }
+}
+
+const errnoCodeOf = (cause: unknown): string | undefined => {
+  if (typeof cause !== "object" || cause === null || !("code" in cause)) return undefined;
+  const code = (cause as { readonly code?: unknown }).code;
+  return typeof code === "string" ? code : undefined;
+};
+
 class AntigravityDatabaseDecodeError extends Schema.TaggedError<AntigravityDatabaseDecodeError>()(
   "AntigravityDatabaseDecodeError",
   { path: Schema.String, cause: Schema.optional(Schema.Defect()) },
@@ -607,7 +622,7 @@ export function decodeAntigravityUsageCache(document: unknown): AntigravityUsage
         modelQuality,
         timestampQuality,
         keys,
-      ] = row as SerializedAntigravityCandidate;
+      ] = row as unknown as SerializedAntigravityCandidate;
       const model = typeof modelIdx === "number" ? models[modelIdx] : undefined;
       const sessionId = typeof sessionIdx === "number" ? sessions[sessionIdx] : undefined;
       if (
@@ -903,10 +918,10 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
   ): Effect.fn.Return<void> {
     const dirents = yield* Effect.tryPromise({
       try: () => NodeFSP.readdir(directory, { withFileTypes: true }),
-      catch: (cause) => cause as NodeJS.ErrnoException,
+      catch: (cause) => new AntigravityUsageWalkError({ directory, cause }),
     }).pipe(
       Effect.catch((cause) => {
-        if (cause?.code !== "ENOENT") errors.push(directory);
+        if (errnoCodeOf(cause.cause) !== "ENOENT") errors.push(directory);
         return Effect.succeed(null);
       }),
     );
@@ -931,7 +946,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
       const lstat = yield* Effect.tryPromise({
         try: () => NodeFSP.lstat(entryPath),
         catch: () => null,
-      }).pipe(Effect.catch(() => Effect.succeed(null)));
+      }).pipe(Effect.orElseSucceed(() => null));
       if (lstat === null || lstat.isSymbolicLink()) continue;
       if (lstat.isDirectory()) {
         yield* walk(entryPath, canonicalEntryPath, root);

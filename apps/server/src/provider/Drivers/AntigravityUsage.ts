@@ -63,7 +63,7 @@ const make = Effect.gen(function* () {
         }
         if (decoded.size > 0) cachePopulated = true;
       }),
-      Effect.catchCause(() => Effect.void),
+      Effect.ignoreCause,
     ),
   );
 
