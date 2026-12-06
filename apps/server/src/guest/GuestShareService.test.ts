@@ -159,8 +159,17 @@ const layerTest = GuestShareService.layer.pipe(
 
 const threadId = ThreadId.make("thread:guest-share-service");
 
-const shareThreadFor = Effect.fn(function* (threadId: ThreadId) {
-  yield* Ref.set(hostname, "env.t3.test");
+const shareThreadFor = Effect.fn(function* (
+  threadId: ThreadId,
+  {
+    connectHost = "env.t3.test",
+    linkHost = "env.t3.test",
+  }: {
+    readonly connectHost?: string | null;
+    readonly linkHost?: string;
+  } = {},
+) {
+  yield* Ref.set(hostname, connectHost);
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   yield* orchestrator.dispatch({
     type: "thread.create",
@@ -178,7 +187,7 @@ const shareThreadFor = Effect.fn(function* (threadId: ThreadId) {
   });
   const guestShares = yield* GuestShareService.GuestShareService;
   const { url } = yield* guestShares.create({ threadId });
-  assert.isTrue(url.startsWith("https://env.t3.test/guest#"));
+  assert.isTrue(url.startsWith(`https://${linkHost}/guest#`));
   const credential = url.slice(url.indexOf("#") + 1);
   return { orchestrator, guestShares, credential };
 });
@@ -342,6 +351,28 @@ it.effect("closes an open guest stream when T3 Connect stops serving the link's 
     assert.isTrue(Exit.isFailure(yield* Effect.exit(guestShares.stream(session))));
     yield* Ref.set(hostname, "env.t3.test");
     assert.isTrue(Exit.isSuccess(yield* Effect.exit(guestShares.stream(session))));
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("serves links on the host in settings while T3 Connect is off, until it changes", () =>
+  Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    yield* settings.updateSettings({ guestLinkHost: "T3.example.com" });
+    const { guestShares, credential } = yield* shareThreadFor(threadId, {
+      connectHost: null,
+      linkHost: "t3.example.com",
+    });
+    const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
+    const { id: shareId } = (yield* Orchestrator.OrchestratorV2.use((orchestrator) =>
+      orchestrator.getThreadRecords(threadId, []),
+    )).thread.guestShare!;
+    const submitted = yield* Effect.exit(
+      guestShares.submit(session, { shareId, text: "Hello" }, []),
+    );
+    assert.isTrue(Exit.isSuccess(submitted));
+    // Links follow the host: a new one ends them.
+    yield* settings.updateSettings({ guestLinkHost: "other.example.com" });
+    assert.equal((yield* Effect.flip(guestShares.check(session))).reason, "inactive");
   }).pipe(Effect.provide(layerTest)),
 );
 
