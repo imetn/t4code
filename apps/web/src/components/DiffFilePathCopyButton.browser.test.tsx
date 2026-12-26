@@ -30,11 +30,13 @@ describe("DiffFilePathCopyButton", () => {
       .spyOn(navigator.clipboard, "writeText")
       .mockRejectedValueOnce(new DOMException("Clipboard access denied", "NotAllowedError"))
       .mockResolvedValue(undefined);
+    using fallback = vi.spyOn(document, "execCommand").mockReturnValue(false);
     using _console = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
     const copy = screen.getByRole("button", { name: "Copy file path" });
     await copy.click();
 
+    expect(fallback).toHaveBeenCalledWith("copy");
     await expect.element(page.getByText("Failed to copy text to the clipboard.")).toBeVisible();
     await page.getByRole("button", { name: "Dismiss notification" }).click();
     await copy.click();
