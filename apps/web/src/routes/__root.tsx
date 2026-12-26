@@ -22,6 +22,7 @@ import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
 import { CustomSnoozeDialogHost, UseInAnotherAppDialogHost } from "../components/LazyRootDialogs";
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
+import { QuickTodoCaptureHost } from "../components/t4/commandPalette";
 import { GlobalBotDutySheetHost, HireBotDialogHost } from "../components/t4/bots/BotDutySheet";
 import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
 import { ThreadGroupDialogHost } from "../components/ThreadGroupDialog";
@@ -236,6 +237,7 @@ function RootRouteBranch() {
       <UseInAnotherAppDialogHost />
       <GlobalBotDutySheetHost />
       <HireBotDialogHost />
+      <QuickTodoCaptureHost />
       <SyncedDraftsCoordinator />
       {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
     </>

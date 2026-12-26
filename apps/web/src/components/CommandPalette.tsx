@@ -311,7 +311,7 @@ import { readPullRequestListPreferences } from "~/components/pullRequest/pullReq
 import { readIssueListPreferences } from "~/components/issue/issueListPreferences";
 import { IssueGlyph } from "~/components/issue/issuePresentation";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
-import { QuickTodoCaptureHost, useT4CommandPaletteActions } from "./t4/commandPalette";
+import { useT4CommandPaletteActions } from "./t4/commandPalette";
 import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
@@ -367,7 +367,6 @@ export function CommandPalette({ children }: { children: ReactNode }) {
   return (
     <ComposerHandleContext value={composerHandleRef}>
       <ThreadContextDragGhost />
-      <QuickTodoCaptureHost />
       <CommandDialog
         open={state.open}
         onOpenChange={(open, eventDetails) => {
