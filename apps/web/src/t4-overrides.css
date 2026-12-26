@@ -509,6 +509,7 @@ html
   article,
   diffs-container,
   [data-preview-row],
+  [data-slot="tooltip-popup"].font-mono,
   pre:not(.select-none *),
   code:not(
     button *,

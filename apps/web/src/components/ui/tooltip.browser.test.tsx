@@ -450,7 +450,7 @@ it("keeps a shared hover card open during diagonal travel across a lower sibling
 
   const badge = screen.getByRole("button", { name: "+5" });
   await userEvent.hover(badge);
-  const bottomLink = page.getByRole("button", { name: "PR #7580" });
+  const bottomLink = page.getByRole("button", { name: "PR #7580", includeHidden: true });
   await expect.element(bottomLink).toBeVisible();
 
   const popup = bottomLink.element().closest<HTMLElement>('[data-slot="tooltip-popup"]')!;

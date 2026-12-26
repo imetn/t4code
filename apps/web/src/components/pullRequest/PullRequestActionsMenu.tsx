@@ -49,7 +49,6 @@ import {
 } from "../ui/menu";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { toastManager } from "../ui/toast";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ActOnEnvironmentPicker, type PerformPullRequestAction } from "./PullRequestDetailActions";
 import {
   PULL_REQUEST_MERGE_METHOD_LABELS,
@@ -62,6 +61,7 @@ import { PullRequestThreadLinks } from "./PullRequestThreadLinks";
 import { useInlineActionConfirm } from "./useInlineActionConfirm";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 /** Everything else the reader can do with the pull request, behind the header's overflow button. */
 export function PullRequestActionsMenu({
@@ -213,36 +213,62 @@ export function PullRequestActionsMenu({
   };
   return (
     <Menu>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <MenuTrigger
-              render={
-                <Button
-                  aria-label={
-                    refreshing
-                      ? gt`Refreshing ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })}`
-                      : gt`More ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })} actions`
-                  }
-                  size="icon-xs"
-                  variant="ghost-muted"
-                />
-              }
-            >
-              {refreshing ? (
-                <RefreshIcon refreshing size="md" />
-              ) : (
-                <MoreHorizontalIcon className="size-4" />
-              )}
-            </MenuTrigger>
-          }
-        />
-        <TooltipPopup>
-          {refreshing
-            ? gt`Refreshing ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })}`
-            : gt`More ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })} actions`}
-        </TooltipPopup>
-      </Tooltip>
+      <SharedTooltipTrigger
+        render={
+          <MenuTrigger
+            render={
+              <Button
+                aria-label={
+                  refreshing
+                    ? gt`Refreshing ${select(
+                        { term: changeRequestTermKind(terminology) },
+                        {
+                          mr: "merge request",
+                          cr: "change request",
+                          other: "pull request",
+                        },
+                      )}`
+                    : gt`More ${select(
+                        { term: changeRequestTermKind(terminology) },
+                        {
+                          mr: "merge request",
+                          cr: "change request",
+                          other: "pull request",
+                        },
+                      )} actions`
+                }
+                size="icon-xs"
+                variant="ghost-muted"
+              />
+            }
+          >
+            {refreshing ? (
+              <RefreshIcon refreshing size="md" />
+            ) : (
+              <MoreHorizontalIcon className="size-4" />
+            )}
+          </MenuTrigger>
+        }
+        label={
+          refreshing
+            ? gt`Refreshing ${select(
+                { term: changeRequestTermKind(terminology) },
+                {
+                  mr: "merge request",
+                  cr: "change request",
+                  other: "pull request",
+                },
+              )}`
+            : gt`More ${select(
+                { term: changeRequestTermKind(terminology) },
+                {
+                  mr: "merge request",
+                  cr: "change request",
+                  other: "pull request",
+                },
+              )} actions`
+        }
+      />
       <MenuPopup align="end" side="bottom">
         <PullRequestThreadLinks
           display="menu-item"
@@ -262,8 +288,22 @@ export function PullRequestActionsMenu({
             <span>{handoff === "ask" ? gt`Opening...` : gt`Ask a question`}</span>
             <span className="text-xs text-muted-foreground">
               {attachesToComposer
-                ? gt`Adds the ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })} to this thread's composer.`
-                : gt`Opens a thread that knows which ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })} you mean.`}
+                ? gt`Adds the ${select(
+                    { term: changeRequestTermKind(terminology) },
+                    {
+                      mr: "merge request",
+                      cr: "change request",
+                      other: "pull request",
+                    },
+                  )} to this thread's composer.`
+                : gt`Opens a thread that knows which ${select(
+                    { term: changeRequestTermKind(terminology) },
+                    {
+                      mr: "merge request",
+                      cr: "change request",
+                      other: "pull request",
+                    },
+                  )} you mean.`}
             </span>
           </span>
         </MenuItem>
@@ -273,7 +313,14 @@ export function PullRequestActionsMenu({
             <span>
               {handoff === "explain"
                 ? gt`Opening...`
-                : gt`Explain this ${select({ term: changeRequestTermKind(terminology) }, { mr: "MR", cr: "change request", other: "PR" })}`}
+                : gt`Explain this ${select(
+                    { term: changeRequestTermKind(terminology) },
+                    {
+                      mr: "MR",
+                      cr: "change request",
+                      other: "PR",
+                    },
+                  )}`}
             </span>
             <span className="text-xs text-muted-foreground">
               <T>A walk through the diff and what to read closely.</T>
@@ -426,7 +473,14 @@ export function PullRequestActionsMenu({
             copyReference(
               detail.url,
               resolve(
-                msg`Failed to copy ${select({ term: changeRequestTermKind(terminology) }, { mr: "MR", cr: "change request", other: "PR" })} link`,
+                msg`Failed to copy ${select(
+                  { term: changeRequestTermKind(terminology) },
+                  {
+                    mr: "MR",
+                    cr: "change request",
+                    other: "PR",
+                  },
+                )} link`,
               ),
             )
           }
@@ -442,7 +496,14 @@ export function PullRequestActionsMenu({
             copyReference(
               `#${reference.number}`,
               resolve(
-                msg`Failed to copy ${select({ term: changeRequestTermKind(terminology) }, { mr: "MR", cr: "change request", other: "PR" })} number`,
+                msg`Failed to copy ${select(
+                  { term: changeRequestTermKind(terminology) },
+                  {
+                    mr: "MR",
+                    cr: "change request",
+                    other: "PR",
+                  },
+                )} number`,
               ),
             )
           }
@@ -467,7 +528,14 @@ export function PullRequestActionsMenu({
               aria-label={
                 inlineConfirm.isArmed("close")
                   ? gt`Confirm close?`
-                  : gt`Close ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })}`
+                  : gt`Close ${select(
+                      { term: changeRequestTermKind(terminology) },
+                      {
+                        mr: "merge request",
+                        cr: "change request",
+                        other: "pull request",
+                      },
+                    )}`
               }
               variant="destructive"
               disabled={actionPending}
@@ -476,7 +544,14 @@ export function PullRequestActionsMenu({
               <PullRequestGlyph.closed className="size-3.5" />
               {inlineConfirm.isArmed("close")
                 ? gt`Confirm close?`
-                : gt`Close ${select({ term: changeRequestTermKind(terminology) }, { mr: "merge request", cr: "change request", other: "pull request" })}`}
+                : gt`Close ${select(
+                    { term: changeRequestTermKind(terminology) },
+                    {
+                      mr: "merge request",
+                      cr: "change request",
+                      other: "pull request",
+                    },
+                  )}`}
             </MenuItem>
           </>
         ) : can("reopen") ? (
