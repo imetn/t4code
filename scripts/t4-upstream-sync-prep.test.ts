@@ -760,6 +760,8 @@ describe("resolveConflictHunks", () => {
     const ours = base.replace("T3", "T4");
     const theirs = base.replace("APP_VERSION", "state.currentVersion");
     const display = hunk(ours, base, theirs);
+    const applied = theirs.replace("T3", "T4");
+    expect(resolveConflictHunks(file, hunk(applied, base, theirs)).content).toBe(applied);
     const local = hunk(ours.replace("is on", "was on"), base, theirs);
     const marker = hunk(
       'legacy: "T4 Code"\n',

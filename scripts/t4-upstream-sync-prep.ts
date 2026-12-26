@@ -984,9 +984,9 @@ export function resolveConflictHunks(
         return whole;
       let result = ours;
       if (strategy === "brand-copy") {
-        if (ours !== brandMessage(file, base)) return whole;
         const translated = brandMessage(file, theirs);
-        if (translated === null) return whole;
+        if (translated === null || (ours !== translated && ours !== brandMessage(file, base)))
+          return whole;
         result = translated;
       } else if (strategy === "ours-deps") {
         const prefix = content.slice(0, offset).replace(diff3Hunk, "$1");
