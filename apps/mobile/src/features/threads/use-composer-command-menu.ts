@@ -74,10 +74,8 @@ import {
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
-import {
-  formatComposerModelMention,
-  selectComposerModelMentions,
-} from "@t3tools/client-runtime/composer-model-mentions";
+import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
+import { selectComposerModelMentions } from "@t3tools/client-runtime/t4/composer-model-mentions";
 import {
   DEFAULT_MOBILE_MENTION_MENU_SETTINGS,
   type MentionMenuSettings,

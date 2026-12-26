@@ -5,8 +5,8 @@ import {
   composerModelMentionsToPlainText,
   formatComposerModelMention,
   rankComposerModelMentions,
-  selectComposerModelMentions,
 } from "./composerModelMentions.ts";
+import { selectComposerModelMentions } from "./t4/composerModelMentions.ts";
 
 const models = [
   { id: "traex:gpt", name: "GPT-6.1", driverKind: "codex", providerDisplayName: "Traex" },

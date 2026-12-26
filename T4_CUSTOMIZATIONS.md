@@ -418,7 +418,7 @@ Each entry uses `<!-- t4-lock: <id> -->` and explicit path prefixes/files so `sc
 - **Surfaces**: Contracts, Client Runtime, Web, Desktop, Mobile
 - **Protected Paths**:
   - `packages/client-runtime/src/composerThreadItems.ts`
-  - `packages/client-runtime/src/composerModelMentions.ts`
+  - `packages/client-runtime/src/t4/composerModelMentions.ts`
   - `apps/web/src/components/chat/ComposerCommandMenu.tsx`
   - `apps/web/src/components/chat/useComposerMenuItems.ts`
   - `apps/mobile/src/features/threads/ComposerCommandPopover.tsx`
