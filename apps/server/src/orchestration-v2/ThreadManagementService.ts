@@ -1665,22 +1665,27 @@ const make = Effect.gen(function* () {
         watchRunInterrupt(resultRun);
         return { resultRun: undefined, runs: records.runs };
       }
-      if (dropped.size === 0) {
-        const pending = yield* orchestrator
-          .delegatedTaskResultPending(input.threadId, undefined, watchContinuation)
-          .pipe(Effect.mapError(loadError));
-        if (pending) return { resultRun: undefined, runs: records.runs };
+      const availableReport = Effect.fnUntraced(function* () {
         const chosen = yield* reportingRun(resultRun);
-        if (yield* checkBotInboxHold()) return { resultRun: undefined, runs: records.runs };
+        if (yield* checkBotInboxHold()) return undefined;
         if (
           input.untilOutput === true &&
           chosen.status === "completed" &&
           chosen.outputSchema !== undefined &&
           chosen.output === undefined
         ) {
-          return { resultRun: undefined, runs: records.runs };
+          return undefined;
         }
-        return { resultRun: chosen, runs: records.runs };
+        return chosen;
+      });
+      if (dropped.size === 0) {
+        const pending = yield* orchestrator
+          .delegatedTaskResultPending(input.threadId, undefined, watchContinuation)
+          .pipe(Effect.mapError(loadError));
+        return {
+          resultRun: pending ? undefined : yield* availableReport(),
+          runs: records.runs,
+        };
       }
       const pending = yield* Effect.findFirst(
         all.runs.filter(
@@ -1690,21 +1695,11 @@ const make = Effect.gen(function* () {
         ),
         orchestrator.restartContinuationPending,
       );
-      if (Option.isSome(pending)) {
-        watchContinuation(pending.value);
-        return { resultRun: undefined, runs: records.runs };
-      }
-      const chosen = yield* reportingRun(resultRun);
-      if (yield* checkBotInboxHold()) return { resultRun: undefined, runs: records.runs };
-      if (
-        input.untilOutput === true &&
-        chosen.status === "completed" &&
-        chosen.outputSchema !== undefined &&
-        chosen.output === undefined
-      ) {
-        return { resultRun: undefined, runs: records.runs };
-      }
-      return { resultRun: chosen, runs: records.runs };
+      if (Option.isSome(pending)) watchContinuation(pending.value);
+      return {
+        resultRun: Option.isSome(pending) ? undefined : yield* availableReport(),
+        runs: records.runs,
+      };
     });
     const blockingQuestions = Effect.fnUntraced(function* (
       runs: ReadonlyArray<OrchestrationV2Run>,
@@ -1832,6 +1827,8 @@ const make = Effect.gen(function* () {
             (input.runId === undefined && stored.event.payload.ordinal < selectedRun.ordinal) ||
             stored.event.payload.restartContinuationOfRunId !== undefined,
         ),
+        // Bot inbox decisions can unblock delegated work without a new thread event.
+        Stream.merge(untilDelegatedWorkSettled ? botTurnHooks.botStateChanges : Stream.empty),
       ),
       Stream.merge(
         Stream.fromQueue(continuations).pipe(
@@ -1845,7 +1842,6 @@ const make = Effect.gen(function* () {
       ),
     ).pipe(
       Stream.merge(steerDeliverySettled),
-      Stream.merge(untilDelegatedWorkSettled ? botTurnHooks.botStateChanges : Stream.empty),
       Stream.mapEffect(() => readRuns.pipe(Effect.flatMap(evaluate))),
       Stream.filter((current) => current.settled),
       Stream.runHead,
