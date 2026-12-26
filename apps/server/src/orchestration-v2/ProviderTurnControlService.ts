@@ -10,7 +10,6 @@ import {
   type NodeId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { withMessageSenderNote } from "@t3tools/contracts/orchestrationV2";
 import type * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -21,8 +20,8 @@ import * as Stream from "effect/Stream";
 
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import * as EventSink from "./EventSink.ts";
+import { makeMessageFormatterReader } from "./t4/messageFormatters.ts";
 import { isLaunchCompletion, withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -119,15 +118,7 @@ export const layer: Layer.Layer<
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
-    const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
-    const readSenderNote = Option.match(serverSettings, {
-      onNone: () => Effect.undefined,
-      onSome: (service) =>
-        service.getSettings.pipe(
-          Effect.map((settings) => settings.agentMessageSenderNote),
-          Effect.orElseSucceed(() => undefined),
-        ),
-    });
+    const readFormatters = yield* makeMessageFormatterReader;
 
     const load = Effect.fn("ProviderTurnControlService.load")(function* (input: {
       readonly threadId: ThreadId;
@@ -446,7 +437,7 @@ export const layer: Layer.Layer<
             mcpAppModelContext,
             input.threadId,
           );
-          const senderNote = yield* readSenderNote;
+          const { withMessageSenderNote } = yield* readFormatters;
           yield* loaded.session.value
             .steerTurn({
               threadId: input.threadId,
@@ -466,7 +457,6 @@ export const layer: Layer.Layer<
                     text: message.text,
                     records: message.context?.records ?? [],
                   }),
-                  senderNote,
                 ),
                 attachments: message.attachments,
                 createdBy: message.createdBy,

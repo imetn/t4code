@@ -208,6 +208,7 @@ Each entry uses `<!-- t4-lock: <id> -->` and explicit path prefixes/files so `sc
   - `packages/contracts/src/settings.ts`
   - `apps/server/src/t4/ws/clientSentFrom.ts`
   - `packages/contracts/src/t4/messageSenderNote.ts`
+  - `apps/server/src/orchestration-v2/t4/messageFormatters.ts`
 - **Non-Negotiable Invariants**:
   - `agentMessageSenderNote` defaults to `{ mode: "off" }` so **neither** user client/device `sentFrom` notices (`[T4 Code: User sent this message from ...]`) **nor** cross-thread / MCP / scheduled-task agent notices are prepended to prompts sent to any provider unless explicitly configured.
   - `mode: "default"` explicitly enables the built-in `[T4 Code: ...]` source notices for both user client/device `sentFrom` messages and cross-thread / MCP / scheduled-task messages.

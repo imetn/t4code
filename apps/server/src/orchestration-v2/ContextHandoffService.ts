@@ -1,12 +1,17 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { ProviderThreadId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { OrchestrationV2AppThread, OrchestrationV2TurnItem, OrchestrationV2Run, OrchestrationV2ThreadProjection, OrchestrationV2ContextHandoff } from "@t3tools/contracts/orchestrationV2";
+import {
+  type OrchestrationV2AppThread,
+  type OrchestrationV2TurnItem,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
+  OrchestrationV2ContextHandoff,
+} from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { resolveAttachmentPath } from "../attachmentStore.ts";
@@ -15,10 +20,9 @@ import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
-  handoffByteCap,
   handoffTokenCapConfig,
+  handoffByteCap,
   handoffCoverage,
-  historicalMessage,
   limitCommandOutput,
   renderHistory,
   selectHistory,
@@ -26,7 +30,7 @@ import {
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
-import * as ServerSettings from "../serverSettings.ts";
+import { makeMessageFormatterReader } from "./t4/messageFormatters.ts";
 import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
 import type {
   HandoffHistoryItem,
@@ -505,15 +509,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
     const { attachmentsDir } = yield* ServerConfig.ServerConfig;
     const observe = yield* HistoryReads.HistoryReads;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
-    const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
-    const readSenderNote = Option.match(serverSettings, {
-      onNone: () => Effect.undefined,
-      onSome: (service) =>
-        service.getSettings.pipe(
-          Effect.map((settings) => settings.agentMessageSenderNote),
-          Effect.orElseSucceed(() => undefined),
-        ),
-    });
+    const readFormatters = yield* makeMessageFormatterReader;
     const historyBudget = handoffByteCap(
       yield* handoffTokenCapConfig.pipe(Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP)),
     );
@@ -545,11 +541,11 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
                 }),
             ),
           );
-        const senderNote = yield* readSenderNote;
+        const { historicalMessage } = yield* readFormatters;
         const coverage = handoffCoverage({ ...input, coveredRunOrdinals: { from: 1, to: 1 } });
         const selected = selectHistory({
           messages: input.items.flatMap((item) => {
-            const message = historicalMessage(limitCommandOutput(item), senderNote);
+            const message = historicalMessage(limitCommandOutput(item));
             return message === null ? [] : [message];
           }),
           coverage,
@@ -613,7 +609,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
                 }),
             ),
           );
-        const senderNote = yield* readSenderNote;
+        const { historicalMessage } = yield* readFormatters;
         const coverage = handoffCoverage({
           threadId: input.sourceThreadId,
           coveredRunOrdinals: input.coveredRunOrdinals,
@@ -623,7 +619,6 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           messages: input.deltaItems.flatMap((item) => {
             const message = historicalMessage(
               limitCommandOutput(withContextSources(item, attachmentsDir)),
-              senderNote,
             );
             return message === null ? [] : [message];
           }),
@@ -693,7 +688,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
               }),
           ),
         );
-      const senderNote = yield* readSenderNote;
+      const { historicalMessage } = yield* readFormatters;
       const runsById = new Map(input.runs?.map((run) => [run.id, run]));
       const unread = input.items.filter((item) => "unread" in item);
       // Items come oldest first, so the last one of a run sets how far its unread rows reach.
@@ -706,7 +701,6 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           if ("skipped" in item || "unread" in item) return [];
           const message = historicalMessage(
             limitCommandOutput(withContextSources(item, attachmentsDir)),
-            senderNote,
           );
           if (message === null) return [];
           const run = item.runId === null ? undefined : runsById.get(item.runId);

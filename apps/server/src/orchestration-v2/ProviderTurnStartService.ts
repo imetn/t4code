@@ -17,7 +17,6 @@ import {
   isDelegatedAppThread,
   isDeliveredProviderTurn,
   parseGoalCommand,
-  withMessageSenderNote,
   OrchestrationV2DomainEvent,
   OrchestrationV2ContextHandoff,
   OrchestrationV2ExecutionNode,
@@ -62,6 +61,7 @@ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.t
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { readMessageFormatters } from "./t4/messageFormatters.ts";
 import {
   makeFindRemovedWorktree,
   makeRestoreMissingWorktree,
@@ -90,7 +90,6 @@ import {
   attachmentTokenAllowance,
   estimateTextTokens,
   contextUsageForHandoff,
-  historicalMessage,
   latestNativeContextUsage,
 } from "@t3tools/provider-core/server/handoffBudget";
 import {
@@ -1996,10 +1995,8 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
-      const senderNote = yield* serverSettings.getSettings.pipe(
-        Effect.map((settings) => settings.agentMessageSenderNote),
-        Effect.orElseSucceed(() => undefined),
-      );
+      const { withMessageSenderNote, historicalMessage } =
+        yield* readMessageFormatters(serverSettings);
       const slashCommand = isSlashCommandMessage(providerMessage);
       const goalDriver =
         session.driver === "codex" ||
@@ -2040,7 +2037,6 @@ export const layer: Layer.Layer<
       const promptText = withMessageSenderNote(
         { ...providerMessage, sentFrom: undefined },
         restartPromptText,
-        senderNote,
       );
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const userText =
@@ -2310,7 +2306,7 @@ export const layer: Layer.Layer<
                       !rolledBackRunIds.has(item.runId)));
                 if (item.runId === run.id || (!acceptedNatively && !deliveredItemIds.has(item.id)))
                   return 0;
-                const historical = historicalMessage(item, senderNote);
+                const historical = historicalMessage(item);
                 const nativeAttachments =
                   item.type === "user_message" && acceptedNatively
                     ? attachmentTokenAllowance(item.attachments)
@@ -2374,9 +2370,7 @@ export const layer: Layer.Layer<
                   ...missedRunIds,
                 ])).flatMap((item) => ("skipped" in item ? [] : [item]));
           const missedItems = missedHistory.filter(
-            (item) =>
-              !isCovered(item) &&
-              ("unread" in item || historicalMessage(item, senderNote) !== null),
+            (item) => !isCovered(item) && ("unread" in item || historicalMessage(item) !== null),
           );
           // The resume fallback summary already covers every earlier run in order. A
           // retry copy after it would rank older missed requests as the newest history.
