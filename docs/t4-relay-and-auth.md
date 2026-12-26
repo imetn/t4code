@@ -12,7 +12,7 @@ Unlike upstream's Clerk-only cloud setup, T4 Code supports **self-hosted Relay G
 | ------------------------------------------- | ------------------------------- | ---------------------- | ---------------------------------------------------------------------------------------- |
 | **Local**                                   | No                              | No                     | Single-machine desktop or web use                                                        |
 | **Direct remote (LAN / Tailscale / HTTPS)** | No                              | No                     | Connecting across your own network or Tailscale tailnet via URL / QR / pairing code      |
-| **Google devices**                          | Yes (Google)                    | No                     | Finding the direct addresses of computers you added to your Google account                |
+| **Google devices**                          | Yes (Google)                    | No                     | Finding the direct addresses of computers you added to your Google account               |
 | **T4 Connect (Self-Hosted Relay)**          | Yes (your Relay's Google OAuth) | Yes (your own Relay)   | Multi-machine auto-discovery, mobile access across networks, and managed tunnel fallback |
 
 ### Google devices

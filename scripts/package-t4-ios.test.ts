@@ -324,6 +324,58 @@ it.effect(
         }),
       ).pipe(Effect.flip);
       assert.instanceOf(withWrongRelay, PackagingError);
+
+      yield* validateExpoConfig(
+        JSON.stringify({
+          ...baseConfig,
+          extra: {
+            ...baseConfig.extra,
+            googleDirectory: { iosClientId: "ios-id.apps.googleusercontent.com" },
+          },
+        }),
+        { expectedGoogleIosClientId: "ios-id.apps.googleusercontent.com" },
+      );
+
+      yield* validateExpoConfig(
+        JSON.stringify({
+          ...baseConfig,
+          extra: {
+            relay: {},
+            clerk: {},
+            googleDirectory: { iosClientId: "ios-id.apps.googleusercontent.com" },
+          },
+        }),
+        { directoryOnly: true, expectedGoogleIosClientId: "ios-id.apps.googleusercontent.com" },
+      );
+
+      const publicWithPrivateRelay = yield* validateExpoConfig(
+        JSON.stringify({
+          ...baseConfig,
+          extra: {
+            relay: { url: "https://relay.appstoreprice.com" },
+            clerk: {},
+            googleDirectory: { iosClientId: "ios-id.apps.googleusercontent.com" },
+          },
+        }),
+        { directoryOnly: true, expectedGoogleIosClientId: "ios-id.apps.googleusercontent.com" },
+      ).pipe(Effect.flip);
+      assert.instanceOf(publicWithPrivateRelay, PackagingError);
+
+      const publicWithWebId = yield* validateExpoConfig(
+        JSON.stringify({
+          ...baseConfig,
+          extra: {
+            relay: {},
+            clerk: {},
+            googleDirectory: {
+              iosClientId: "ios-id.apps.googleusercontent.com",
+              webClientId: "web-id.apps.googleusercontent.com",
+            },
+          },
+        }),
+        { directoryOnly: true, expectedGoogleIosClientId: "ios-id.apps.googleusercontent.com" },
+      ).pipe(Effect.flip);
+      assert.instanceOf(publicWithWebId, PackagingError);
     }),
 );
 

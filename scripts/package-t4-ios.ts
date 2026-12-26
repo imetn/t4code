@@ -254,7 +254,17 @@ const ExpoConfig = Schema.fromJsonString(
           jwtTemplate: Schema.optional(Schema.Unknown),
         }),
       ),
-      relay: Schema.Struct({ url: Schema.Unknown }),
+      googleDirectory: Schema.optional(
+        Schema.Struct({
+          iosClientId: Schema.optional(Schema.Unknown),
+          webClientId: Schema.optional(Schema.Unknown),
+        }),
+      ),
+      relay: Schema.optional(
+        Schema.Struct({
+          url: Schema.optional(Schema.Unknown),
+        }),
+      ),
     }),
   }),
 );
@@ -271,20 +281,44 @@ function isAbsentManifestValue(value: unknown): boolean {
   return typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0;
 }
 
+export interface ValidateExpoConfigOptions {
+  readonly directoryOnly?: boolean | undefined;
+  readonly expectedGoogleIosClientId?: string | undefined;
+}
+
 export const validateExpoConfig = Effect.fn("ios-package.validateExpoConfig")(function* (
   json: string,
+  options: ValidateExpoConfigOptions = {},
 ) {
   const { ios, extra } = yield* decodeExpo(json);
   yield* ensure(
     ios.bundleIdentifier === bundleId && ios.appleTeamId === team,
     "请检查 Expo 正式版的包名和 T3CODE_IOS_TEAM_ID。",
   );
-  const relayUrl = nonEmptyManifestString(extra.relay.url);
+  const relayUrl = nonEmptyManifestString(extra.relay?.url);
+  const googleIosClientId = nonEmptyManifestString(extra.googleDirectory?.iosClientId);
+  const expectedIosId = options.expectedGoogleIosClientId?.trim() || undefined;
+  yield* ensure(
+    isAbsentManifestValue(extra.googleDirectory?.webClientId),
+    "iOS 配置不得注入 Web Google Client ID。",
+  );
+  if (options.directoryOnly) {
+    yield* ensure(
+      ios.supportsTablet &&
+        isAbsentManifestValue(extra.relay?.url) &&
+        isAbsentManifestValue(extra.clerk?.publishableKey) &&
+        googleIosClientId !== null &&
+        (expectedIosId === undefined || googleIosClientId === expectedIosId),
+      "公开 Google 目录构建未满足配置隔离要求（需无私有 Relay / Clerk，包含有效 iOS Google Client ID 且支持 iPad）。",
+    );
+    return;
+  }
   yield* ensure(
     ios.supportsTablet &&
       relayUrl !== null &&
       relayUrl.replace(/\/$/u, "") === relay &&
-      isAbsentManifestValue(extra.clerk?.publishableKey),
+      isAbsentManifestValue(extra.clerk?.publishableKey) &&
+      (expectedIosId === undefined || googleIosClientId === expectedIosId),
     "Expo 配置未同时满足自建 Relay (relay-google，无 Clerk publishableKey) 和 iPad 要求。",
   );
 });
@@ -315,6 +349,8 @@ type VerifyIpaOptions = (
   | { readonly mode: "ad-hoc"; readonly devices: readonly string[] }
   | { readonly mode: "app-store"; readonly expectedBuildNumber: string }
 ) & {
+  readonly directoryOnly?: boolean;
+  readonly expectedGoogleIosClientId?: string;
   readonly requiredExpoModuleClasses?: ReadonlyArray<RequiredExpoModuleClass>;
 };
 
@@ -431,7 +467,7 @@ const sha256 = (value: string): string =>
 
 function normalizeExpoConfigForIosPrebuild(expoConfigJson: string): unknown {
   const parsed = JSON.parse(expoConfigJson) as Record<string, unknown>;
-  const { android: _android, web: _web, plugins, ...rest } = parsed;
+  const { android: _android, web: _web, extra: _extra, plugins, ...rest } = parsed;
   const iosPlugins = Array.isArray(plugins)
     ? plugins.filter((entry) => {
         const name = Array.isArray(entry) ? entry[0] : entry;
@@ -765,6 +801,10 @@ export const verifyIpa = Effect.fn("ios-package.verifyIpa")(function* (
   yield* capture("codesign", ["--verify", "--strict", "--deep", app]);
   yield* validateExpoConfig(
     yield* fs.readFileString(path.join(app, "EXConstants.bundle/app.config")),
+    {
+      directoryOnly: options.directoryOnly,
+      expectedGoogleIosClientId: options.expectedGoogleIosClientId,
+    },
   );
   const plugins = path.join(app, "PlugIns");
   const extensions = (yield* fs.readDirectory(plugins)).filter((n) => n.endsWith(".appex"));
@@ -814,6 +854,22 @@ export const verifyIpa = Effect.fn("ios-package.verifyIpa")(function* (
         families.includes(1) && families.includes(2),
         "主 App 的设备类型有误（需同时支持 iPhone 与 iPad）",
       );
+      const expectedGoogleIosId = options.expectedGoogleIosClientId?.trim();
+      if (expectedGoogleIosId) {
+        const expectedScheme = expectedGoogleIosId.split(".").reverse().join(".");
+        const urlTypesJson = (yield* capture("plutil", [
+          "-extract",
+          "CFBundleURLTypes",
+          "json",
+          "-o",
+          "-",
+          info,
+        ])).out;
+        yield* ensure(
+          urlTypesJson.includes(`"${expectedScheme}"`),
+          `主 App Info.plist 缺少 Google Sign-In 回调 URL Scheme（期望 ${expectedScheme}）`,
+        );
+      }
     }
   }
   yield* ensure(expected.size === 0, "IPA 缺少预期的扩展");
@@ -864,6 +920,12 @@ export const verifyIpa = Effect.fn("ios-package.verifyIpa")(function* (
       missingInBinary.length === 0,
       `IPA 二进制缺少必需的 Expo 原生模块（可能导致启动闪退，请重新执行 pod install 后打包）：${missingInBinary.map((item) => `${item.packageName} (${item.className})`).join(", ")}`,
     );
+    if (options.expectedGoogleIosClientId?.trim()) {
+      yield* ensure(
+        binaryStrings.has("GIDSignIn") || binaryStrings.has("RNGoogleSignin"),
+        "IPA 二进制缺少原生 Google Sign-In SDK 符号（GIDSignIn / RNGoogleSignin）。",
+      );
+    }
   }
   return app;
 });
@@ -1083,12 +1145,37 @@ const command = Command.make(
       ),
       Flag.optional,
     ),
+    googleDirectoryOnly: Flag.Boolean("google-directory-only").pipe(
+      Flag.withDescription(
+        "构建公开版 Google 设备发现包（清除私有 Relay 与 Clerk 默认值，也可通过 T4_GOOGLE_DIRECTORY_ONLY=1 启用）",
+      ),
+      Flag.withDefault(false),
+    ),
   },
-  Effect.fn("ios-package.package")(function* ({ install, ota, testflight, buildNumber }) {
+  Effect.fn("ios-package.package")(function* ({
+    install,
+    ota,
+    testflight,
+    buildNumber,
+    googleDirectoryOnly,
+  }) {
     const totalStart = yield* Clock.currentTimeMillis;
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const home = yield* Config.String("HOME");
+    const envDirectoryOnly = yield* Config.String("T4_GOOGLE_DIRECTORY_ONLY").pipe(
+      Config.withDefault(""),
+    );
+    const directoryOnly = googleDirectoryOnly || envDirectoryOnly.trim() === "1";
+    const googleIosClientId = (yield* Config.String("T4_GOOGLE_IOS_CLIENT_ID").pipe(
+      Config.withDefault(""),
+    )).trim();
+    if (directoryOnly) {
+      yield* ensure(
+        googleIosClientId.length > 0,
+        "公开构建（T4_GOOGLE_DIRECTORY_ONLY=1）必须提供 T4_GOOGLE_IOS_CLIENT_ID。",
+      );
+    }
     yield* ensure(
       !(testflight && (ota || Option.isSome(install))),
       "--testflight 与 --ota / --install 互斥（App Store IPA 不能直接用于 Ad Hoc 安装或 OTA）。",
@@ -1122,7 +1209,13 @@ const command = Command.make(
         APP_VARIANT: "production",
         T3CODE_MOBILE_UPDATES_ENABLED: "0",
         T3CODE_IOS_TEAM_ID: team,
-        T3CODE_RELAY_URL: relay,
+        T4_GOOGLE_DIRECTORY_ONLY: directoryOnly ? "1" : "",
+        T3CODE_RELAY_URL: directoryOnly ? "" : relay,
+        T4_GOOGLE_IOS_CLIENT_ID: googleIosClientId,
+        T4_GOOGLE_WEB_CLIENT_ID: "",
+        T4_GOOGLE_DESKTOP_CLIENT_ID: "",
+        T4_GOOGLE_DESKTOP_INSTALLED_KEY: "",
+        T4_GOOGLE_ANDROID_CLIENT_ID: "",
         T4_AUTH_DISABLE_CLERK: "1",
         T3CODE_CLERK_PUBLISHABLE_KEY: "",
         EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: "",
@@ -1139,9 +1232,16 @@ const command = Command.make(
       ["config", "--type", "public", "--json"],
       options,
     )).out;
-    yield* validateExpoConfig(config);
+    yield* validateExpoConfig(config, {
+      directoryOnly,
+      ...(googleIosClientId ? { expectedGoogleIosClientId: googleIosClientId } : {}),
+    });
     yield* Console.log(
-      `打包来源：${root} · main ${revision} · 模式：${testflight ? "TestFlight (App Store)" : "Ad Hoc"}\nRelay：${relay} · Auth：Google OAuth (relay-google)\n构建缓存：${cache}\n${formatBuildProfileSummary(buildProfile)}`,
+      `打包来源：${root} | main ${revision} | 模式：${testflight ? "TestFlight (App Store)" : "Ad Hoc"}\n${
+        directoryOnly
+          ? "Relay：无（公开构建 T4_GOOGLE_DIRECTORY_ONLY=1，保留手动自配 Relay） | Auth：Google 设备"
+          : `Relay：${relay} | Auth：Google OAuth (relay-google)${googleIosClientId ? " + Google 设备" : ""}`
+      }\n构建缓存：${cache}\n${formatBuildProfileSummary(buildProfile)}`,
     );
 
     const prebuildLog = path.join(cache, "expo-prebuild.log");
@@ -1203,10 +1303,15 @@ const command = Command.make(
     });
 
     let preservedBuildNumber: string | undefined;
+    const shareEntitlementsPath = path.join(
+      iosDir,
+      "expo-sharing-extension/expo-sharing-extension.entitlements",
+    );
     if (syncDecision.action === "prebuild") {
       if (syncDecision.clean) {
         preservedBuildNumber = yield* readCurrentIosBuildNumber(iosDir);
       }
+      const previousShareEntitlements = yield* readOptionalString(shareEntitlementsPath);
       yield* Console.log(
         `↻ 触发 iOS 原生工程同步（prebuild${syncDecision.clean ? " --clean" : ""}）：${syncDecision.reason}`,
       );
@@ -1225,6 +1330,14 @@ const command = Command.make(
         prebuildLog,
         options,
       );
+      // Local sharing provisioning profiles omit App Groups while main app & widgets retain group.com.frameflowtech.t4code.
+      if (
+        previousShareEntitlements !== null &&
+        !previousShareEntitlements.includes("com.apple.security.application-groups") &&
+        (yield* fs.exists(shareEntitlementsPath))
+      ) {
+        yield* fs.writeFileString(shareEntitlementsPath, previousShareEntitlements);
+      }
     } else if (syncDecision.action === "pod-install") {
       yield* Console.log(`↻ 触发 CocoaPods 同步（pod install）：${syncDecision.reason}`);
       const podCmd = wrapCommandWithBuildProfile("pod", ["install"], buildProfile);
@@ -1312,6 +1425,13 @@ const command = Command.make(
       for (const file of staleDylibs.split("\n").filter((line) => line.length > 0)) {
         yield* fs.remove(file, { force: true }).pipe(Effect.ignore);
       }
+      // Force fresh EXConstants app.config and JS bundle whenever switching between private Relay and public directory builds.
+      yield* fs
+        .remove(path.join(productsDir, "T4Code.app/EXConstants.bundle/app.config"), { force: true })
+        .pipe(Effect.ignore);
+      yield* fs
+        .remove(path.join(productsDir, "T4Code.app/main.jsbundle"), { force: true })
+        .pipe(Effect.ignore);
     }
     const buildArgs = [
       "-quiet",
@@ -1402,11 +1522,15 @@ const command = Command.make(
         ? {
             mode: "app-store",
             expectedBuildNumber: activeBuildNumber!,
+            directoryOnly,
+            ...(googleIosClientId ? { expectedGoogleIosClientId: googleIosClientId } : {}),
             requiredExpoModuleClasses: autolinking.releaseExpoModuleClasses,
           }
         : {
             mode: "ad-hoc",
             devices: [iphone, ipad],
+            directoryOnly,
+            ...(googleIosClientId ? { expectedGoogleIosClientId: googleIosClientId } : {}),
             requiredExpoModuleClasses: autolinking.releaseExpoModuleClasses,
           },
     );

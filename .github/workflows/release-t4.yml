@@ -204,18 +204,30 @@ jobs:
     timeout-minutes: 25
     env:
       T3CODE_TELEMETRY_CHANNEL: dev
-      T3CODE_RELAY_URL: ${{ vars.T3CODE_RELAY_URL || 'https://relay.t3.codes' }}
-      T3CODE_CLERK_PUBLISHABLE_KEY: ${{ vars.T3CODE_CLERK_PUBLISHABLE_KEY || 'pk_live_Y2xlcmsudDMuY29kZXMk' }}
-      T3CODE_CLERK_JWT_TEMPLATE: ${{ vars.T3CODE_CLERK_JWT_TEMPLATE || 't3-relay' }}
-      T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: ${{ vars.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID || 'hzxSgY2cH10sDU2r' }}
+      T4_GOOGLE_DIRECTORY_ONLY: ${{ vars.T4_GOOGLE_DIRECTORY_ONLY || '1' }}
+      T4_GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.T4_GOOGLE_DESKTOP_CLIENT_ID }}
+      T4_GOOGLE_DESKTOP_INSTALLED_KEY: ${{ secrets.T4_GOOGLE_DESKTOP_INSTALLED_KEY }}
+      T3CODE_RELAY_URL: ${{ vars.T3CODE_RELAY_URL }}
+      T3CODE_CLERK_PUBLISHABLE_KEY: ${{ vars.T3CODE_CLERK_PUBLISHABLE_KEY }}
+      T3CODE_CLERK_JWT_TEMPLATE: ${{ vars.T3CODE_CLERK_JWT_TEMPLATE }}
+      T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: ${{ vars.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID }}
     steps:
       - name: Validate cloud public config alignment
         shell: bash
         env:
+          DIRECTORY_ONLY: ${{ vars.T4_GOOGLE_DIRECTORY_ONLY || '1' }}
+          DESKTOP_CLIENT_ID: ${{ secrets.T4_GOOGLE_DESKTOP_CLIENT_ID }}
           CUSTOM_RELAY_URL: ${{ vars.T3CODE_RELAY_URL }}
           CUSTOM_CLERK_PUBLISHABLE_KEY: ${{ vars.T3CODE_CLERK_PUBLISHABLE_KEY }}
         run: |
           set -euo pipefail
+          if [[ "${DIRECTORY_ONLY}" == "1" ]]; then
+            if [[ -z "$(printf '%s' "${DESKTOP_CLIENT_ID}" | xargs)" ]]; then
+              echo "T4_GOOGLE_DIRECTORY_ONLY=1 requires secrets.T4_GOOGLE_DESKTOP_CLIENT_ID." >&2
+              exit 1
+            fi
+            exit 0
+          fi
           trimmed_relay="$(printf '%s' "${CUSTOM_RELAY_URL}" | xargs)"
           trimmed_relay="${trimmed_relay%/}"
           trimmed_key="$(printf '%s' "${CUSTOM_CLERK_PUBLISHABLE_KEY}" | xargs)"
@@ -270,10 +282,13 @@ jobs:
     env:
       T3CODE_TELEMETRY_CHANNEL: dev
       T3CODE_DESKTOP_UPDATE_REPOSITORY: imetn/t4code
-      T3CODE_RELAY_URL: ${{ vars.T3CODE_RELAY_URL || 'https://relay.t3.codes' }}
-      T3CODE_CLERK_PUBLISHABLE_KEY: ${{ vars.T3CODE_CLERK_PUBLISHABLE_KEY || 'pk_live_Y2xlcmsudDMuY29kZXMk' }}
-      T3CODE_CLERK_JWT_TEMPLATE: ${{ vars.T3CODE_CLERK_JWT_TEMPLATE || 't3-relay' }}
-      T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: ${{ vars.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID || 'hzxSgY2cH10sDU2r' }}
+      T4_GOOGLE_DIRECTORY_ONLY: ${{ vars.T4_GOOGLE_DIRECTORY_ONLY || '1' }}
+      T4_GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.T4_GOOGLE_DESKTOP_CLIENT_ID }}
+      T4_GOOGLE_DESKTOP_INSTALLED_KEY: ${{ secrets.T4_GOOGLE_DESKTOP_INSTALLED_KEY }}
+      T3CODE_RELAY_URL: ${{ vars.T3CODE_RELAY_URL }}
+      T3CODE_CLERK_PUBLISHABLE_KEY: ${{ vars.T3CODE_CLERK_PUBLISHABLE_KEY }}
+      T3CODE_CLERK_JWT_TEMPLATE: ${{ vars.T3CODE_CLERK_JWT_TEMPLATE }}
+      T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: ${{ vars.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID }}
     steps:
       - name: Checkout
         shell: bash
@@ -434,10 +449,11 @@ jobs:
             rust_target: aarch64-unknown-linux-gnu
     env:
       T3CODE_TELEMETRY_CHANNEL: dev
-      T3CODE_RELAY_URL: ${{ vars.T3CODE_RELAY_URL || 'https://relay.t3.codes' }}
-      T3CODE_CLERK_PUBLISHABLE_KEY: ${{ vars.T3CODE_CLERK_PUBLISHABLE_KEY || 'pk_live_Y2xlcmsudDMuY29kZXMk' }}
-      T3CODE_CLERK_JWT_TEMPLATE: ${{ vars.T3CODE_CLERK_JWT_TEMPLATE || 't3-relay' }}
-      T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: ${{ vars.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID || 'hzxSgY2cH10sDU2r' }}
+      T4_GOOGLE_DIRECTORY_ONLY: ${{ vars.T4_GOOGLE_DIRECTORY_ONLY || '1' }}
+      T3CODE_RELAY_URL: ${{ vars.T3CODE_RELAY_URL }}
+      T3CODE_CLERK_PUBLISHABLE_KEY: ${{ vars.T3CODE_CLERK_PUBLISHABLE_KEY }}
+      T3CODE_CLERK_JWT_TEMPLATE: ${{ vars.T3CODE_CLERK_JWT_TEMPLATE }}
+      T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: ${{ vars.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID }}
     steps:
       - name: Checkout
         shell: bash
@@ -536,10 +552,13 @@ jobs:
     env:
       T3CODE_TELEMETRY_CHANNEL: dev
       T3CODE_DESKTOP_UPDATE_REPOSITORY: imetn/t4code
-      T3CODE_RELAY_URL: ${{ vars.T3CODE_RELAY_URL || 'https://relay.t3.codes' }}
-      T3CODE_CLERK_PUBLISHABLE_KEY: ${{ vars.T3CODE_CLERK_PUBLISHABLE_KEY || 'pk_live_Y2xlcmsudDMuY29kZXMk' }}
-      T3CODE_CLERK_JWT_TEMPLATE: ${{ vars.T3CODE_CLERK_JWT_TEMPLATE || 't3-relay' }}
-      T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: ${{ vars.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID || 'hzxSgY2cH10sDU2r' }}
+      T4_GOOGLE_DIRECTORY_ONLY: ${{ vars.T4_GOOGLE_DIRECTORY_ONLY || '1' }}
+      T4_GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.T4_GOOGLE_DESKTOP_CLIENT_ID }}
+      T4_GOOGLE_DESKTOP_INSTALLED_KEY: ${{ secrets.T4_GOOGLE_DESKTOP_INSTALLED_KEY }}
+      T3CODE_RELAY_URL: ${{ vars.T3CODE_RELAY_URL }}
+      T3CODE_CLERK_PUBLISHABLE_KEY: ${{ vars.T3CODE_CLERK_PUBLISHABLE_KEY }}
+      T3CODE_CLERK_JWT_TEMPLATE: ${{ vars.T3CODE_CLERK_JWT_TEMPLATE }}
+      T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: ${{ vars.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID }}
     steps:
       - name: Checkout
         shell: pwsh
