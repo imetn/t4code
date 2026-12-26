@@ -959,3 +959,55 @@ it("replays deferred commits once markers are resolved, stopping at the first th
     repo.cleanup();
   }
 });
+
+it("maps an upstream append by name, preserves shipped IDs, and stops on divergent migration bodies", () => {
+  const repo = createTempSyncRepo();
+  try {
+    const root = "apps/server/src/persistence/Migrations";
+    const registry = root + ".ts";
+    const tests = root + ".test.ts";
+    const write = (previous: number, append: boolean) => {
+      const row = (id: number, name: string) =>
+        `  [${id}, "${name}", () => import("./Migrations/${id}_${name}.ts")],\n`;
+      const last = append ? previous + 1 : previous;
+      repo.write(
+        registry,
+        `const migrationEntries = [\n${row(previous, "Previous")}${append ? row(last, "NewIndex") : ""}] as const;\nconst LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([\n  ${previous},${append ? " " + last + "," : ""}\n]);\n`,
+      );
+      repo.write(tests, `run({ toMigrationInclusive: ${last} });\n`);
+      repo.write(`${root}/${previous}_Previous.ts`, "old\n");
+      if (append) repo.write(`${root}/${last}_NewIndex.ts`, "new\n");
+    };
+    write(185, false);
+    const base = repo.commitAll("base");
+    write(185, true);
+    const sha = repo.commitAll("add an index");
+    repo.git(["checkout", "t4/upstream-sync-test"]);
+    write(186, false);
+    repo.commitAll("shipped T4 ids");
+    const plan = runSyncPrep({
+      repoRoot: repo.tmpDir,
+      rangeArg: base + ".." + sha,
+      apply: true,
+      includeCleanLocked: true,
+    });
+    const bucket = plan.bucketPlan.buckets[0]!;
+    const run = () => preExpandBucket({ repoRoot: repo.tmpDir, bucket });
+    const read = (path: string) => NodeFS.readFileSync(NodePath.join(repo.tmpDir, path), "utf8");
+    expect(run().migrationMappings).toEqual([{ upstreamId: 186, localId: 187, name: "NewIndex" }]);
+    expect(read(registry)).toContain("186, 187,");
+    expect(read(registry)).toContain("187_NewIndex.ts");
+    expect(read(tests)).toContain("toMigrationInclusive: 187");
+    expect(read(root + "/186_Previous.ts")).toBe("old\n");
+    expect(read(root + "/187_NewIndex.ts")).toBe("new\n");
+    repo.commitAll("ported");
+    expect(run().conflicts).toEqual([]);
+    expect(repo.git(["status", "--porcelain"])).toBe("");
+    repo.write(root + "/187_NewIndex.ts", "fork\n");
+    repo.commitAll("independent migration");
+    expect(run().conflicts.map((c) => c.reason)).toEqual(Array(3).fill("migration-review"));
+    expect(repo.git(["status", "--porcelain"])).toBe("");
+  } finally {
+    repo.cleanup();
+  }
+});

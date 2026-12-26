@@ -20,6 +20,15 @@ import {
   type SyncConfig,
 } from "./check-t4-upstream-audit.ts";
 
+import {
+  isMigrationSource,
+  migrationDirectory,
+  migrationRegistry,
+  migrationTests,
+  planMigrationAppend,
+  type MigrationMapping,
+} from "./t4-upstream-migrations.ts";
+
 export interface BucketableCommit {
   readonly sha: string;
   readonly shortSha: string;
@@ -134,6 +143,7 @@ export interface CommitRefSummary {
 }
 
 export type PreExpandConflictReason =
+  | "migration-review"
   | "content-conflict"
   | "add-add"
   | "modify-delete"
@@ -192,6 +202,7 @@ export interface BucketPreExpandResult {
   readonly conflicts: readonly PreExpandConflictEntry[];
   readonly missingFiles: readonly PreExpandMissingFileEntry[];
   readonly heldFiles: readonly PreExpandHeldFileEntry[];
+  readonly migrationMappings: readonly MigrationMapping[];
   readonly brandingAlertFiles: readonly string[];
 }
 
@@ -783,6 +794,77 @@ function readCommitFileChanges(
   return map;
 }
 
+// A clean git apply can still reuse a shipped ID. Validate the entire migration append
+// before writing any part of the commit, including companion tests and the long-step list.
+function prepareMigrationFiles(
+  repoRoot: string,
+  sha: string,
+  changes: ReadonlyMap<string, RawCommitFileChange>,
+  blobs: ReadonlyMap<string, Buffer>,
+) {
+  const registry = changes.get(migrationRegistry);
+  if (registry?.status !== "M" || registry.oldMode !== "100644" || registry.newMode !== "100644")
+    return null;
+  const current = NodePath.join(repoRoot, migrationRegistry);
+  if (!NodeFS.lstatSync(current, { throwIfNoEntry: false })?.isFile()) return null;
+  const local = NodeFS.readFileSync(current);
+  const plan = planMigrationAppend(
+    blobs.get(registry.oldId)!.toString("utf8"),
+    blobs.get(registry.newId)!.toString("utf8"),
+    local.toString("utf8"),
+  );
+  if (!plan) return null;
+  const directory = NodePath.join(repoRoot, migrationDirectory);
+  if (!NodeFS.lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) return null;
+  const path = (id: number, name: string) =>
+    migrationDirectory + String(id).padStart(3, "0") + "_" + name + ".ts";
+  const { previous } = plan;
+  const last = NodePath.join(repoRoot, path(previous.localId, previous.name));
+  const upstream = NodeChildProcess.spawnSync(
+    "git",
+    ["cat-file", "blob", sha + "^:" + path(previous.upstreamId, previous.name)],
+    { cwd: repoRoot, timeout: 15000 },
+  );
+  if (
+    upstream.status !== 0 ||
+    !NodeFS.lstatSync(last, { throwIfNoEntry: false })?.isFile() ||
+    !NodeFS.readFileSync(last).equals(upstream.stdout)
+  )
+    return null;
+  const filenames = NodeFS.readdirSync(directory);
+  const targets = new Map<string, string>();
+  for (const { upstreamId, localId, name } of plan.mappings) {
+    const file = path(upstreamId, name);
+    const target = path(localId, name);
+    const change = changes.get(file);
+    if (change?.status !== "A" || change.newMode !== "100644") return null;
+    const source = blobs.get(change.newId)!;
+    if (isBinaryBuffer(source) || CONFLICT_MARKER_LINE.test(source.toString("utf8"))) return null;
+    const matches = filenames.filter((f) => {
+      const row = /^(\d+)_(\w+)\.ts$/u.exec(f);
+      return row && (Number(row[1]) === localId || row[2] === name);
+    });
+    if (plan.installed.has(name)) {
+      const abs = NodePath.join(repoRoot, target);
+      if (
+        matches.length !== 1 ||
+        !NodeFS.lstatSync(abs, { throwIfNoEntry: false })?.isFile() ||
+        !NodeFS.readFileSync(abs).equals(source)
+      )
+        return null;
+    } else if (
+      matches.length ||
+      NodeFS.lstatSync(NodePath.join(repoRoot, target), { throwIfNoEntry: false })
+    )
+      return null;
+    targets.set(file, target);
+  }
+  for (const file of changes.keys()) {
+    if (isMigrationSource(file) && file !== migrationRegistry && !targets.has(file)) return null;
+  }
+  return { ...plan, local, targets };
+}
+
 function countConflictBlocks(content: string): number {
   const matches = content.match(/^<{7} /gmu);
   return matches ? matches.length : 0;
@@ -971,6 +1053,7 @@ export function preExpandBucket(options: {
   const missingByFile = new Map<string, CommitRefSummary[]>();
   const heldByFile = new Map<string, CommitRefSummary[]>();
   const cleanCommitsByFile = new Map<string, CommitRefSummary[]>();
+  const migrationMappings: MigrationMapping[] = [];
   const brandingAlertFiles = new Set<string>();
   const cleanCommits: CommitRefSummary[] = [];
   const partialOrConflictedCommits: CommitRefSummary[] = [];
@@ -1041,14 +1124,21 @@ export function preExpandBucket(options: {
       const blobs = readCommitBlobs(repoRoot, changes);
       let commitClean = true;
 
-      for (const file of commit.files) {
+      const migration = !commit.files.some(isMigrationSource)
+        ? undefined
+        : commit.files.some((f) => conflictsByFile.has(f) || missingByFile.has(f))
+          ? null
+          : prepareMigrationFiles(repoRoot, commit.sha, changes, blobs);
+      if (migration) migrationMappings.push(...migration.mappings);
+      for (const original of commit.files) {
+        const file = migration?.targets.get(original) ?? original;
         if (shouldHoldFromAutoApply([file])) {
           recordHeld(file, ref);
           commitClean = false;
           continue;
         }
 
-        const change = changes.get(file);
+        const change = changes.get(original);
         const existingConflict = conflictsByFile.get(file);
         if (existingConflict) {
           existingConflict.deferredSubsequentCommits.push(ref);
@@ -1074,6 +1164,19 @@ export function preExpandBucket(options: {
           continue;
         }
 
+        if (migration === null) {
+          conflictsByFile.set(file, {
+            file,
+            reason: "migration-review",
+            conflictCount: 1,
+            markersWritten: false,
+            locks: locksForFile(file),
+            firstConflictCommit: ref,
+            deferredSubsequentCommits: [],
+          });
+          commitClean = false;
+          continue;
+        }
         if (!change) continue;
 
         if (
@@ -1099,7 +1202,22 @@ export function preExpandBucket(options: {
         const exists = NodeFS.existsSync(absPath);
 
         if (change.status === "A") {
-          const theirs = blobs.get(change.newId) ?? null;
+          let theirs = blobs.get(change.newId) ?? null;
+          if (
+            theirs &&
+            migration &&
+            !isMigrationSource(file) &&
+            file.endsWith(".ts") &&
+            !isBinaryBuffer(theirs)
+          ) {
+            const text = theirs
+              .toString("utf8")
+              .replace(/^(\s*\/.*?\bMigration )(\d+)\b/gmu, (line, prefix: string, id: string) => {
+                const step = migration.mappings.find((m) => m.upstreamId === Number(id));
+                return step ? prefix + step.localId : line;
+              });
+            theirs = Buffer.from(text);
+          }
           if (theirs === null) {
             recordMissing(file, ref);
             commitClean = false;
@@ -1166,8 +1284,15 @@ export function preExpandBucket(options: {
         }
 
         const ours = NodeFS.readFileSync(absPath);
-        const base = blobs.get(change.oldId) ?? null;
-        const theirs = blobs.get(change.newId) ?? null;
+        let base = blobs.get(change.oldId) ?? null;
+        let theirs = blobs.get(change.newId) ?? null;
+        if (migration && file === migrationRegistry) {
+          base = migration.local;
+          theirs = Buffer.from(migration.registry);
+        } else if (migration && file === migrationTests && base && theirs) {
+          base = Buffer.from(migration.translateTest(base.toString("utf8")));
+          theirs = Buffer.from(migration.translateTest(theirs.toString("utf8")));
+        }
         if (base === null || theirs === null) {
           recordMissing(file, ref);
           commitClean = false;
@@ -1367,6 +1492,7 @@ export function preExpandBucket(options: {
     conflicts,
     missingFiles,
     heldFiles,
+    migrationMappings,
     brandingAlertFiles: [...brandingAlertFiles].sort(),
   };
 
@@ -1501,7 +1627,8 @@ export function runSyncPrep(options: {
     let pendingUnlocked = candidateAudits.filter(
       (a) =>
         (a.bucket === "CLEAN_DIRECT" || a.bucket === "NEEDS_ADAPT_UNLOCKED") &&
-        !shouldHoldFromAutoApply(enriched.get(a.sha)!.files),
+        !shouldHoldFromAutoApply(enriched.get(a.sha)!.files) &&
+        !enriched.get(a.sha)!.files.some(isMigrationSource),
     );
     let pass = 1;
     while (pendingUnlocked.length > 0 && pass <= MAX_FIXPOINT_PASSES) {
@@ -1556,7 +1683,12 @@ export function runSyncPrep(options: {
       let pendingCombined = candidateAudits.filter((a) => {
         if (appliedShas.has(a.sha)) return false;
         const item = enriched.get(a.sha)!;
-        if (item.files.length === 0 || shouldHoldFromAutoApply(item.files)) return false;
+        if (
+          item.files.length === 0 ||
+          shouldHoldFromAutoApply(item.files) ||
+          item.files.some(isMigrationSource)
+        )
+          return false;
         if (a.bucket === "TOUCHES_LOCK") return !a.hasBrandingCopy;
         return a.bucket === "CLEAN_DIRECT" || a.bucket === "NEEDS_ADAPT_UNLOCKED";
       });
@@ -2007,6 +2139,7 @@ export function preExpandAll(
   const plan = JSON.parse(
     NodeFS.readFileSync(NodePath.join(outDir, "summary.json"), "utf8"),
   ) as SyncPrepResult;
+  const migrationMappings: MigrationMapping[] = [];
   const conflicts = new Map<string, PreExpandConflictEntry>();
   const missing = new Map<string, PreExpandMissingFileEntry>();
   const weights = new Map<string, number>();
@@ -2022,6 +2155,7 @@ export function preExpandAll(
       combineFollowups: true,
       ...options,
     });
+    migrationMappings.push(...report.migrationMappings);
     for (const entry of report.missingFiles) {
       missing.set(entry.file, entry);
       weights.set(entry.file, 0);
@@ -2037,12 +2171,15 @@ export function preExpandAll(
       if (files.length) relevant.push({ ...commit, files });
     }
   }
-  const coordinatorFiles = [...weights.keys()].filter(isCoordinatorFirstFile).sort();
+  const coordinatorFiles = [...weights.keys()]
+    .filter((f) => isCoordinatorFirstFile(f) || conflicts.get(f)?.reason === "migration-review")
+    .sort();
   for (const file of coordinatorFiles) weights.delete(file);
   NodeFS.writeFileSync(
     NodePath.join(outDir, "coordinator.json"),
     JSON.stringify(
       {
+        migrationMappings,
         reinstallDependencies: changedDependencyManifests(defaultRepoRoot),
         missingImplementations,
         conflicts: coordinatorFiles.flatMap((f) => conflicts.get(f) ?? []),
@@ -2093,6 +2230,10 @@ export function applyDeferredCommits(
     }).status === 0;
   for (const { file, deferredSubsequentCommits } of conflicts) {
     if (deferredSubsequentCommits.length === 0) continue;
+    if (isMigrationSource(file) || file === migrationTests) {
+      results.push({ file, sha: deferredSubsequentCommits[0]!.sha, outcome: "manual" });
+      continue;
+    }
     const absPath = NodePath.join(repoRoot, file);
     if (
       NodeFS.existsSync(absPath) &&
@@ -2332,6 +2473,9 @@ function main(): void {
     console.log(
       `  • Conflicts: ${result.conflicts.length} | Missing in T4: ${result.missingFiles.length} | Held manual: ${result.heldFiles.length} | Branding alerts: ${result.brandingAlertFiles.length}`,
     );
+    for (const step of result.migrationMappings) {
+      console.log(`  Migration ${step.name}: upstream ${step.upstreamId} -> T4 ${step.localId}`);
+    }
     for (const conflict of result.conflicts) {
       const lockNote = conflict.locks.length > 0 ? ` [locks: #${conflict.locks.join(", #")}]` : "";
       const deferredNote =
