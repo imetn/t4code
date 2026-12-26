@@ -6,7 +6,10 @@ import assetLinks from "../web/public/.well-known/assetlinks.json";
 
 // Keep config parsing independent of local env files and build credentials.
 vi.mock("../../scripts/lib/public-config.ts", () => ({
-  loadRepoEnv: () => ({ APP_VARIANT: process.env.APP_VARIANT }),
+  loadRepoEnv: () => ({
+    APP_VARIANT: process.env.APP_VARIANT,
+    T4_GOOGLE_IOS_CLIENT_ID: process.env.T4_GOOGLE_IOS_CLIENT_ID,
+  }),
 }));
 
 afterEach(() => {
@@ -18,6 +21,19 @@ async function loadConfig(variant: string | undefined) {
   vi.stubEnv("APP_VARIANT", variant);
   return (await import("./app.config.ts")).default;
 }
+
+it("adds the Google callback scheme only when configured, keeping existing app links", async () => {
+  vi.stubEnv("T4_GOOGLE_IOS_CLIENT_ID", "");
+  const legacy = await loadConfig("development");
+  expect(legacy.extra?.googleDirectory).toBeUndefined();
+  vi.stubEnv("T4_GOOGLE_IOS_CLIENT_ID", "100-example.apps.googleusercontent.com");
+  const configured = await loadConfig("development");
+  expect(configured.scheme).toBe(legacy.scheme);
+  expect(configured.plugins).toContainEqual([
+    "@react-native-google-signin/google-signin",
+    { iosUrlScheme: "com.googleusercontent.apps.100-example" },
+  ]);
+});
 
 it.each(["prod", ""])("rejects APP_VARIANT=%j before selecting production IDs", async (value) => {
   await expect(loadConfig(value)).rejects.toThrow(

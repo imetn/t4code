@@ -6,6 +6,14 @@ import { expect, it, vi } from "vite-plus/test";
 const { Children, harness } = vi.hoisted(() => ({
   Children: ({ children }: { children?: ReactNode }) => <>{children}</>,
   harness: {
+    prefillAtom: {},
+    prefill: null as {
+      environmentId: string;
+      label: string;
+      host: string;
+      fromDirectory: boolean;
+    } | null,
+    pairingUrl: "",
     // The app-wide error slot other features (composer sends, branch refreshes) write to.
     pendingConnectionError: null as string | null,
     connectPress: vi.fn(),
@@ -41,7 +49,12 @@ vi.mock("@react-navigation/native", () => ({
   useNavigation: () => harness.navigation,
   useRoute: () => ({ name: "ConnectionsNew" }),
 }));
-vi.mock("@effect/atom-react", () => ({ useAtomValue: () => null }));
+vi.mock("./linkedEnvironmentPrefill", () => ({
+  linkedEnvironmentPrefillAtom: harness.prefillAtom,
+}));
+vi.mock("@effect/atom-react", () => ({
+  useAtomValue: (atom: unknown) => (atom === harness.prefillAtom ? harness.prefill : null),
+}));
 vi.mock("@clerk/expo", () => ({ useAuth: () => ({ isLoaded: false, isSignedIn: false }) }));
 vi.mock("expo-camera", () => ({
   CameraView: () => null,
@@ -103,6 +116,7 @@ vi.mock("../settings/settings-navigation", () => ({
 vi.mock("../layout/workspace/workspace-selection-store", () => ({
   workspaceHasColumns: () => false,
 }));
+vi.mock("../../t4/auth/GoogleDirectorySection", () => ({ GoogleDirectorySection: () => null }));
 vi.mock("../cloud/publicConfig", () => ({ hasCloudPublicConfig: () => false }));
 vi.mock("./CloudEnvironmentRows", () => ({ CloudEnvironmentRows: () => null }));
 vi.mock("./environmentSections", () => ({
@@ -118,7 +132,7 @@ vi.mock("../../state/use-remote-environment-registry", () => ({
   },
   signInOverTailnet: harness.connectPress,
   useRemoteConnections: () => ({
-    connectionPairingUrl: "",
+    connectionPairingUrl: harness.pairingUrl,
     connectedEnvironments: [],
     pairingConnectionError: harness.pendingConnectionError,
     onChangeConnectionPairingUrl: vi.fn(),
@@ -129,6 +143,47 @@ vi.mock("../../state/use-remote-environment-registry", () => ({
 }));
 
 import { ConnectionsNewRouteScreen } from "./ConnectionsNewRouteScreen";
+
+it("pairs a Google device by its expected identity without reusing a previous pairing code", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.stubGlobal("__DEV__", false);
+  harness.pairingUrl = "https://previous.example.test/pair#token=old-code";
+  harness.prefill = {
+    environmentId: "desk",
+    label: "Desk",
+    host: "https://desk.example.test",
+    fromDirectory: true,
+  };
+  const el = document.createElement("div");
+  const root = createRoot(el);
+  try {
+    act(() => root.render(<ConnectionsNewRouteScreen route={{ params: { linked: "desk" } }} />));
+    const address = el.querySelector<HTMLInputElement>('input[aria-label="Address"]')!;
+    const code = el.querySelector<HTMLInputElement>('input[aria-label="Code"]')!;
+    expect(address.value).toBe(harness.prefill.host);
+    expect(code.value).toBe("");
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        code,
+        "fresh-code",
+      );
+      code.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    harness.connectPress.mockResolvedValueOnce({ ok: false, error: null });
+    await act(async () =>
+      el.querySelector<HTMLButtonElement>('button[aria-label="submit"]')!.click(),
+    );
+    expect(harness.connectPress).toHaveBeenCalledWith(
+      "https://desk.example.test/#token=fresh-code",
+      "desk",
+    );
+  } finally {
+    act(() => root.unmount());
+    harness.pairingUrl = "";
+    harness.prefill = null;
+    vi.clearAllMocks();
+  }
+});
 
 it("does not show another feature's error as a pairing failure", () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

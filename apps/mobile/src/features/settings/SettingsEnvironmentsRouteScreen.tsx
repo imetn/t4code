@@ -22,6 +22,7 @@ import {
   SHOWCASE_AVAILABLE_CLOUD_ENVIRONMENTS,
   SHOWCASE_CONNECTED_CLOUD_ENVIRONMENTS,
 } from "../showcase/showcaseEnvironmentRows";
+import { GoogleDirectorySection } from "../../t4/auth/GoogleDirectorySection";
 import { SettingsScreen } from "./components/SettingsScreen";
 
 const SHOWCASE_ENABLED = process.env.EXPO_PUBLIC_SHOWCASE === "1";
@@ -127,6 +128,7 @@ export function SettingsEnvironmentsRouteScreen() {
           />
         </View>
 
+        <GoogleDirectorySection inSettings inset={viewMode === "map"} />
         {viewMode === "map" ? (
           <MobileEnvironmentMapView
             onOpenEnvironment={openEnvironment}

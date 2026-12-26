@@ -8,6 +8,7 @@ import {
   appleSpeechPrepare,
   appleSpeechTranscribe,
 } from "./methods/appleSpeech.ts";
+import { googleDirectory } from "../t4/googleDirectory.ts";
 import * as DesktopIpc from "./DesktopIpc.ts";
 import { installNotificationBadge } from "./methods/notificationBadge.ts";
 import { updateTrayState } from "./methods/tray.ts";
@@ -151,6 +152,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handleSync(getCustomClerkCliOAuthClientId);
   yield* ipc.handle(setCustomCloudConfig);
   yield* ipc.handle(probeRelay);
+  yield* ipc.handle(googleDirectory);
   yield* ipc.handle(t4AuthGetSession);
   yield* ipc.handle(t4AuthRefreshSession);
   yield* ipc.handle(t4AuthStartSignIn);

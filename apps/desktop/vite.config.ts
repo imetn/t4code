@@ -30,7 +30,9 @@ const connectConfig: DesktopBridge["connectConfig"] =
   clerkPublishableKey && clerkJwtTemplate && relayUrl
     ? { clerkPublishableKey, clerkJwtTemplate, relayUrl }
     : null;
+const googleClient = repoEnv.T4_GOOGLE_DESKTOP_CLIENT_ID?.trim() ?? "";
 const publicConfigDefine = {
+  __T4_GOOGLE_DIRECTORY__: JSON.stringify(Boolean(googleClient)),
   __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(clerkPublishableKey ?? ""),
   __T3CODE_BUILD_CONNECT_CONFIG__: JSON.stringify(connectConfig),
 };
@@ -117,7 +119,13 @@ export default defineConfig({
       dts: false,
       sourcemap: true,
       outExtensions: () => ({ js: ".cjs" }),
-      define: publicConfigDefine,
+      define: {
+        ...publicConfigDefine,
+        __T4_GOOGLE_DESKTOP_ID__: JSON.stringify(googleClient),
+        __T4_GOOGLE_DESKTOP_INSTALLED_KEY__: JSON.stringify(
+          repoEnv.T4_GOOGLE_DESKTOP_INSTALLED_KEY?.trim() ?? "",
+        ),
+      },
       // Main only uses a small set of schemas; avoid pulling unused client/RPC re-exports at boot.
       inputOptions: {
         treeshake: {

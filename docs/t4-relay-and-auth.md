@@ -1,6 +1,6 @@
 # T4 Code Accounts, Remote Access & Self-Hosted Relay
 
-T4 Code works **without any account or relay server** for local development, LAN access, and direct Tailscale / HTTPS connections. An account and Relay server are only needed if you want **T4 Connect** — automatic multi-device environment discovery, cross-machine linking, and optional managed tunnel fallback when direct routes are unreachable.
+T4 Code works **without any account or relay server** for local development, LAN access, and direct Tailscale / HTTPS connections. In builds with **Google devices**, you can discover your computers through your Google account without running a Relay. **T4 Connect** adds cross-machine linking and optional managed tunnel fallback through your own Relay.
 
 Unlike upstream's Clerk-only cloud setup, T4 Code supports **self-hosted Relay Google OAuth (`relay-google`)** directly out of the box with **zero Clerk dependency**, while remaining compatible with Clerk if you choose to configure one.
 
@@ -12,11 +12,33 @@ Unlike upstream's Clerk-only cloud setup, T4 Code supports **self-hosted Relay G
 | ------------------------------------------- | ------------------------------- | ---------------------- | ---------------------------------------------------------------------------------------- |
 | **Local**                                   | No                              | No                     | Single-machine desktop or web use                                                        |
 | **Direct remote (LAN / Tailscale / HTTPS)** | No                              | No                     | Connecting across your own network or Tailscale tailnet via URL / QR / pairing code      |
+| **Google devices**                          | Yes (Google)                    | No                     | Finding the direct addresses of computers you added to your Google account                |
 | **T4 Connect (Self-Hosted Relay)**          | Yes (your Relay's Google OAuth) | Yes (your own Relay)   | Multi-machine auto-discovery, mobile access across networks, and managed tunnel fallback |
+
+### Google devices
+
+On a computer you manage, enable network access or Tailscale HTTPS. In connection settings, sign in under **Google devices** and choose **Add this computer**. Review its name and addresses before confirming. On your phone, tablet or another computer, sign in to the same account under **Google devices**. Open the list or refresh it, choose a reachable address and complete the usual pairing process. The two devices still need a direct network route. Use HTTPS when connecting from a secure browser page.
+
+If an address changes, choose **Update addresses** on the computer. Removing a computer from the list leaves existing pairings intact. Signing out only disconnects this client's directory. A browser tab keeps its Google access token in memory for the current session.
+
+The directory stores the device name, environment ID and direct origins in [Google Drive app data](https://developers.google.com/workspace/drive/api/guides/appdata) using the `drive.appdata` scope. Pairing codes, connection credentials, chat history and project files stay out of the directory. Google devices never provides a tunnel or grants access to a computer.
+
+#### Build a distribution with Google devices
+
+Use a separate build profile and set `T4_GOOGLE_DIRECTORY_ONLY=1` for every component, including the bundled server and web app. This clears inherited Relay and Clerk defaults. Leave this flag unset in existing private builds. Users can still configure their own Relay manually. Use the normal Expo build process for mobile. The private iOS packaging helper expects a configured Relay.
+
+Enable the Drive API in one Google Cloud project shared by all clients. Configure an external OAuth audience for public distribution and add test accounts during testing. Set only the client IDs for the platforms you ship. With no client configured the corresponding sign-in entry stays hidden.
+
+- **Desktop** uses a [Desktop app OAuth client](https://developers.google.com/identity/protocols/oauth2/native-app) in `T4_GOOGLE_DESKTOP_CLIENT_ID`. If required for Google token exchange, set `T4_GOOGLE_DESKTOP_INSTALLED_KEY` to the installed-app credential from that desktop client. Treat this value as public because it ships in the binary. Never supply a Web client secret or a Relay secret.
+- **Web** uses `T4_GOOGLE_WEB_CLIENT_ID` and [Google Identity Services](https://developers.google.com/identity/oauth2/web/guides/use-token-model). Register the exact HTTPS JavaScript origins where you host the app.
+- **iOS** uses `T4_GOOGLE_IOS_CLIENT_ID` for the bundle identifier of the chosen variant. Expo registers the reversed client ID as a callback scheme.
+- **Android** uses `T4_GOOGLE_WEB_CLIENT_ID` from the same project. Also register an Android OAuth client for the package name and signing certificate SHA-1 of each variant you distribute.
+
+Both mobile platforms require a new [native build](https://react-native-google-signin.github.io/docs/setting-up/expo) with Google Sign-In. An over-the-air JavaScript update alone cannot add the native SDK. Before distribution, verify publication and pairing with two devices on the same account and check that a second account sees its own list.
 
 ### About prebuilt GitHub Releases
 
-Prebuilt desktop/CLI binaries published under [imetn/t4code Releases](https://github.com/imetn/t4code/releases) are built with `T4_AUTH_DISABLE_CLERK=1` and point to a private self-hosted Relay by default (restricted to allowlisted accounts).
+Prebuilt desktop/CLI binaries published under [imetn/t4code Releases](https://github.com/imetn/t4code/releases) may include a private Relay restricted to allowlisted accounts. Availability of Google devices depends on the build configuration.
 
 If you download a prebuilt binary:
 

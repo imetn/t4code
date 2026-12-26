@@ -15,6 +15,7 @@ import * as IpcChannels from "./ipc/channels.ts";
 import { mergeLegacyLocalStorage } from "./legacyLocalStorageMerge.ts";
 import { makeWheelZoomStepper } from "./wheelZoom.ts";
 
+declare const __T4_GOOGLE_DIRECTORY__: boolean;
 declare const __T3CODE_BUILD_CONNECT_CONFIG__: NonNullable<DesktopBridge["connectConfig"]> | null;
 
 const SNAP_SHOT_EVENT_TYPES = new Set([
@@ -246,6 +247,12 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   setCustomCloudConfig: (config) =>
     ipcRenderer.invoke(IpcChannels.SET_CUSTOM_CLOUD_CONFIG_CHANNEL, config),
   probeRelay: (relayUrl) => ipcRenderer.invoke(IpcChannels.PROBE_RELAY_CHANNEL, relayUrl),
+  ...(typeof __T4_GOOGLE_DIRECTORY__ !== "undefined" && __T4_GOOGLE_DIRECTORY__
+    ? {
+        googleDirectory: (command: Parameters<NonNullable<DesktopBridge["googleDirectory"]>>[0]) =>
+          ipcRenderer.invoke(IpcChannels.GOOGLE_DIRECTORY_CHANNEL, command),
+      }
+    : {}),
   t4AuthGetSession: (relayUrl) =>
     ipcRenderer.invoke(IpcChannels.T4_AUTH_GET_SESSION_CHANNEL, relayUrl),
   t4AuthRefreshSession: (relayUrl) =>

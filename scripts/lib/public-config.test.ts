@@ -52,6 +52,33 @@ describe("loadRepoEnv", () => {
     });
   });
 
+  it("omits inherited private Relay and Clerk defaults only for directory builds", () => {
+    const repoRoot = makeTemporaryDirectory();
+    NodeFS.writeFileSync(
+      NodePath.join(repoRoot, ".env"),
+      "T3CODE_RELAY_URL=https://private.example.test\nT3CODE_CLERK_PUBLISHABLE_KEY=pk_private\n",
+    );
+    const config = {
+      T4_GOOGLE_WEB_CLIENT_ID: "web",
+      EXPO_PUBLIC_CLERK_GOOGLE_IOS_CLIENT_ID: "legacy",
+    };
+    expect(loadRepoEnv({ repoRoot, baseEnv: config })).toMatchObject({
+      T3CODE_RELAY_URL: "https://private.example.test",
+      VITE_T3CODE_RELAY_URL: "https://private.example.test",
+      EXPO_PUBLIC_CLERK_GOOGLE_IOS_CLIENT_ID: "legacy",
+    });
+    expect(
+      loadRepoEnv({ repoRoot, baseEnv: { ...config, T4_GOOGLE_DIRECTORY_ONLY: "1" } }),
+    ).toMatchObject({
+      T3CODE_RELAY_URL: "",
+      VITE_T3CODE_RELAY_URL: "",
+      VITE_CLERK_PUBLISHABLE_KEY: "",
+      EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: "",
+      T4_GOOGLE_WEB_CLIENT_ID: "web",
+      EXPO_PUBLIC_CLERK_GOOGLE_IOS_CLIENT_ID: "",
+    });
+  });
+
   it("clears Clerk config keys when T4_AUTH_DISABLE_CLERK is enabled", () => {
     const repoRoot = makeTemporaryDirectory();
     NodeFS.writeFileSync(

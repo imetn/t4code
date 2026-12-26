@@ -56,7 +56,8 @@ Prebuilt desktop installers (signed & notarized macOS Apple Silicon `.dmg`, Wind
 ## Accounts & Self-Hosted Relay (T4 Connect)
 
 - **Local / LAN / Tailscale direct**: No account or Relay server is required. Pair remote machines directly in **Settings → Environments**.
-- **Prebuilt Releases note**: Prebuilt binaries default to a private self-hosted Relay (allowlisted accounts only) with Clerk disabled (`T4_AUTH_DISABLE_CLERK=1`). If you want cloud environment discovery or managed tunnel fallback on your own devices, deploy your own Relay and set its URL at runtime in **Settings → Environments** (Desktop/Web), **Settings → T4 Connect** (Mobile), or via `T3CODE_RELAY_URL` (CLI) — no rebuild needed.
+- **[Google devices](./docs/t4-relay-and-auth.md#google-devices)** lets you find computers you added to your Google account, without a Relay. Builds with this option still require a reachable address and normal pairing.
+- **T4 Connect** provides cloud linking and managed tunnel fallback. Some prebuilt binaries use an allowlisted private Relay. To use T4 Connect with your own account, deploy your own Relay and set its URL at runtime in **Settings → Environments** (Desktop/Web), **Settings → T4 Connect** (Mobile), or via `T3CODE_RELAY_URL` (CLI) — no rebuild needed.
 
 For the complete setup guide — including Google OAuth configuration, PostgreSQL environment variables, multi-email / Clerk migration via `T4_AUTH_IDENTITY_MAP`, and headless CLI login (`t3 connect login`) — see **[docs/t4-relay-and-auth.md](./docs/t4-relay-and-auth.md)**.
 

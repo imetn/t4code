@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import type { DirectoryCommand, DirectoryResult } from "./t4/googleDirectory.ts";
 import type { DatabaseMigrationProgress } from "./server.ts";
 import type { PreviewCaptureFailureEncoded } from "./previewCapture.ts";
 
@@ -1325,6 +1326,7 @@ export interface DesktopBridge {
     readonly clerkCliOAuthClientId: string | null;
   }) => Promise<void>;
   probeRelay?: (relayUrl: string) => Promise<DesktopRelayProbeResult>;
+  googleDirectory?: (command: DirectoryCommand) => Promise<DirectoryResult>;
   t4AuthGetSession?: (relayUrl: string) => Promise<DesktopT4RelayAuthSession | null>;
   t4AuthRefreshSession?: (relayUrl: string) => Promise<DesktopT4RelayAuthSession | null>;
   t4AuthStartSignIn?: (relayUrl: string) => Promise<DesktopT4RelayAuthSession>;

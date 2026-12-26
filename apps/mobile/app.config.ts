@@ -11,6 +11,16 @@ Object.assign(process.env, repoEnv);
 process.env.EXPO_NO_TYPESCRIPT_SETUP = "1";
 
 const APP_VARIANT = resolveAppVariant(repoEnv.APP_VARIANT);
+const directoryIosId = repoEnv.T4_GOOGLE_IOS_CLIENT_ID?.trim() || undefined;
+const directoryWebId = repoEnv.T4_GOOGLE_WEB_CLIENT_ID?.trim() || undefined;
+const directoryPlugins: NonNullable<ExpoConfig["plugins"]> = directoryIosId
+  ? [
+      [
+        "@react-native-google-signin/google-signin",
+        { iosUrlScheme: directoryIosId.split(".").reverse().join(".") },
+      ],
+    ]
+  : [];
 const isIosPersonalTeamBuild = repoEnv.T3CODE_IOS_PERSONAL_TEAM === "1";
 const runtimeVersionPolicy =
   process.env.MOBILE_VERSION_POLICY ??
@@ -338,6 +348,7 @@ const config: ExpoConfig = {
     favicon: variant.assets.appIcon,
   },
   plugins: [
+    ...directoryPlugins,
     "expo-asset",
     [
       "expo-font",
@@ -493,9 +504,12 @@ const config: ExpoConfig = {
   ],
   extra: {
     appVariant: APP_VARIANT,
+    ...(directoryIosId || directoryWebId
+      ? { googleDirectory: { iosClientId: directoryIosId, webClientId: directoryWebId } }
+      : {}),
     iosPersonalTeamBuild: isIosPersonalTeamBuild,
     relay: {
-      url: repoEnv.T3CODE_RELAY_URL?.trim() || null,
+      url: repoEnv.T3CODE_RELAY_URL?.trim() || undefined,
     },
     clerk: {
       // Omit unset values so Expo's public manifest serializer does not turn `null` into truthy `{}`.

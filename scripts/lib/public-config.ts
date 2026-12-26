@@ -47,7 +47,8 @@ export function loadRepoEnv({
   const rootEnv = readEnvFile(NodePath.join(repoRoot, ".env"));
   const localEnv = readEnvFile(NodePath.join(repoRoot, ".env.local"));
   const sources = [baseEnv, localEnv, rootEnv] as const;
-  const clerkDisabled = isClerkDisabled(sources);
+  const directoryOnly = firstNonEmpty(sources, "T4_GOOGLE_DIRECTORY_ONLY") === "1";
+  const clerkDisabled = directoryOnly || isClerkDisabled(sources);
   const config = resolvePublicConfig(sources, clerkDisabled);
 
   return {
@@ -75,12 +76,21 @@ export function loadRepoEnv({
           VITE_CLERK_CLI_OAUTH_CLIENT_ID: config.clerkCliOAuthClientId,
         }
       : {}),
-    ...(config.relayUrl
+    ...(directoryOnly
       ? {
-          T3CODE_RELAY_URL: config.relayUrl,
-          VITE_T3CODE_RELAY_URL: config.relayUrl,
+          T3CODE_RELAY_URL: "",
+          VITE_T3CODE_RELAY_URL: "",
+          EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID: "",
+          EXPO_PUBLIC_CLERK_GOOGLE_IOS_CLIENT_ID: "",
+          EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID: "",
+          EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME: "",
         }
-      : {}),
+      : config.relayUrl
+        ? {
+            T3CODE_RELAY_URL: config.relayUrl,
+            VITE_T3CODE_RELAY_URL: config.relayUrl,
+          }
+        : {}),
   };
 }
 

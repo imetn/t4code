@@ -49,6 +49,7 @@ import { useAccessEnvironment } from "./useAccessEnvironment";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { ManagedByOrganization } from "../ManagedPolicy";
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
+import { GoogleDirectorySection } from "~/t4/auth/GoogleDirectorySection";
 import { CustomRelayUrlSetting } from "./CustomRelayUrlSetting";
 import { useSearchableSetting } from "./settingsSearch";
 import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
@@ -1643,6 +1644,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           <LocalEnvironmentSetting />
         </SettingsSection>
       ) : null}
+      <GoogleDirectorySection primary={primaryEnvironment} onPair={openAddEnvironment} />
       <CustomRelayUrlSetting />
       <SettingsSection
         {...searchableSetting("remote-environments")}

@@ -34,6 +34,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { CloudEnvironmentRows } from "./CloudEnvironmentRows";
 import { autoConnectReport, devAutoConnectAttemptAtom } from "./devAutoConnect";
+import { GoogleDirectorySection } from "../../t4/auth/GoogleDirectorySection";
 import { linkedEnvironmentPrefillAtom } from "./linkedEnvironmentPrefill";
 import { splitEnvironmentSections } from "./environmentSections";
 import { leaveSettingsPage } from "../settings/settings-navigation";
@@ -74,7 +75,11 @@ function PairingForm({
 }: {
   readonly routePairingUrl: string;
   readonly routeFor: EnvironmentId | undefined;
-  readonly linked: { readonly label: string; readonly host: string | null } | null;
+  readonly linked: {
+    readonly fromDirectory?: boolean;
+    readonly label: string;
+    readonly host: string | null;
+  } | null;
 }) {
   const m = useMessages();
   const gt = useGT();
@@ -84,7 +89,7 @@ function PairingForm({
   const insets = useSafeAreaInsets();
   const [initialPairing] = useState(() => parsePairingUrl(routePairingUrl || connectionPairingUrl));
   const [hostInput, setHostInput] = useState(linked?.host ?? initialPairing.host);
-  const [codeInput, setCodeInput] = useState(initialPairing.code);
+  const [codeInput, setCodeInput] = useState(linked?.fromDirectory ? "" : initialPairing.code);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   // The user's own edit or submit dismisses the dev auto-connect report.
@@ -297,6 +302,7 @@ function PairingForm({
             </Text>
           </View>
 
+          {!routeFor && !routePairingUrl ? <GoogleDirectorySection /> : null}
           {hasCloudPublicConfig() ? <T3ConnectSection /> : null}
         </View>
       </ScrollView>

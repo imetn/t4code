@@ -78,6 +78,7 @@
     "./sourceControl": "./src/sourceControl.ts",
     "./speech": "./src/speech.ts",
     "./t3ProjectFile": "./src/t3ProjectFile.ts",
+    "./t4/googleDirectory": "./src/t4/googleDirectory.ts",
     "./t4/activeWait": "./src/t4/activeWait.ts",
     "./t4/bot": "./src/t4/bot.ts",
     "./t4/externalWatch": "./src/t4/externalWatch.ts",

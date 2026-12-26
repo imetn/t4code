@@ -60,6 +60,7 @@ export const GET_CUSTOM_CLERK_CLI_OAUTH_CLIENT_ID_CHANNEL =
   "desktop:get-custom-clerk-cli-oauth-client-id";
 export const SET_CUSTOM_CLOUD_CONFIG_CHANNEL = "desktop:set-custom-cloud-config";
 export const PROBE_RELAY_CHANNEL = "desktop:probe-relay";
+export const GOOGLE_DIRECTORY_CHANNEL = "desktop:t4-google-directory";
 export const T4_AUTH_GET_SESSION_CHANNEL = "desktop:t4-auth-get-session";
 export const T4_AUTH_REFRESH_SESSION_CHANNEL = "desktop:t4-auth-refresh-session";
 export const T4_AUTH_START_SIGN_IN_CHANNEL = "desktop:t4-auth-start-sign-in";
