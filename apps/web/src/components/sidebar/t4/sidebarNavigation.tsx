@@ -100,7 +100,11 @@ export function registerSidebarNavigationCommands(router: AnyRouter) {
   ];
 }
 
-export function handleSidebarBotFilterShortcut(event: KeyboardEvent) {
+export function handleSidebarBotShortcut(
+  event: KeyboardEvent,
+  isSidebarVisible: boolean,
+  toggleSidebar: () => void,
+) {
   if (
     (event.metaKey || event.ctrlKey) &&
     event.shiftKey &&
@@ -109,7 +113,16 @@ export function handleSidebarBotFilterShortcut(event: KeyboardEvent) {
   ) {
     event.preventDefault();
     event.stopPropagation();
-    useBotSheetStore.getState().toggleSidebarBotsOnlyFilter();
+    if (event.repeat) return true;
+    if (!isSidebarVisible) toggleSidebar();
+    window.requestAnimationFrame(() => {
+      const dock = document.querySelector<HTMLElement>("[data-bot-dock]");
+      const target =
+        dock?.querySelector<HTMLElement>("[aria-current=true]") ??
+        dock?.querySelector<HTMLElement>("button:not(:disabled)");
+      if (target) target.focus();
+      else useBotSheetStore.getState().openHireDialog();
+    });
     return true;
   }
   return false;

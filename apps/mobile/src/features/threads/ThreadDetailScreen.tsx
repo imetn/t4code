@@ -1,3 +1,5 @@
+import { BotHome } from "./t4/BotHome";
+import { BotActivityCard } from "./t4/BotActivityCard";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { QuoteMediaContext, type QuoteMediaHandler } from "../../state/mediaActions";
 import type { ComposerMediaSource } from "../../lib/composerImages";
@@ -44,15 +46,15 @@ import {
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import { ThreadHandoffCard } from "./ThreadHandoffCard";
 import { ActiveWaitsCard } from "./ActiveWaitsCard";
-import { foldQuietBotTimelineEntries } from "@t3tools/client-runtime/t4/proactive-bots";
 import {
-  BotInboxThreadCard,
-  MobileBotDutyHudBar,
-  MobileBotQuietFoldDivider,
-} from "./t4/BotInboxCard";
+  foldQuietBotTimelineEntries,
+  indexBotActivity,
+} from "@t3tools/client-runtime/t4/proactive-bots";
+import { BotInboxThreadCard, MobileBotQuietFoldDivider } from "./t4/BotInboxCard";
 import {
   toggleMobileRevealQuietBotTurns,
   useIsBotQuietTurnsRevealed,
+  useThreadBot,
   useThreadBotQuietChecks,
 } from "../../state/proactiveBots";
 import { THREAD_PULL_DEFAULT_ACTION, useThreadPullActions } from "./useThreadPullActions";
@@ -562,6 +564,7 @@ function ThreadTimelineFeed(
     feedProps.queuedMessages.length === 0 &&
     pendingAcknowledgments.length === 0 &&
     hasPendingMergeBack(feedProps.threadId, structure?.projection.contextTransfers);
+  const bot = useThreadBot(feedProps.environmentId, feedProps.threadId);
   const quietChecks = useThreadBotQuietChecks(feedProps.environmentId, feedProps.threadId);
   const revealQuiet = useIsBotQuietTurnsRevealed(threadKey);
   const nonCompletedRunIds = (() => {
@@ -620,17 +623,27 @@ function ThreadTimelineFeed(
       };
     },
   });
+  const activity = indexBotActivity(foldResult.entries);
+  const cards = (rows: typeof activity.tail | undefined) =>
+    rows?.map((row) => (
+      <BotActivityCard key={row.item.id} row={row} environmentId={feedProps.environmentId} />
+    ));
   const renderBeforeRow =
-    foldResult.foldedSeamsByBeforeId.size > 0
+    activity.before.size > 0 || foldResult.foldedSeamsByBeforeId.size > 0
       ? (rowId: string) => {
           const count = foldResult.foldedSeamsByBeforeId.get(rowId);
-          return count ? (
-            <MobileBotQuietFoldDivider
-              count={count}
-              expanded={false}
-              onToggle={() => toggleMobileRevealQuietBotTurns(threadKey)}
-            />
-          ) : null;
+          return (
+            <>
+              {cards(activity.before.get(rowId))}
+              {count ? (
+                <MobileBotQuietFoldDivider
+                  count={count}
+                  expanded={false}
+                  onToggle={() => toggleMobileRevealQuietBotTurns(threadKey)}
+                />
+              ) : null}
+            </>
+          );
         }
       : undefined;
   const quietTailDivider =
@@ -648,8 +661,9 @@ function ThreadTimelineFeed(
       />
     ) : null;
   const mergedFooter =
-    quietTailDivider !== null || feedProps.footer != null ? (
+    activity.tail.length > 0 || quietTailDivider !== null || feedProps.footer != null ? (
       <>
+        {cards(activity.tail)}
         {quietTailDivider}
         {feedProps.footer}
       </>
@@ -657,6 +671,15 @@ function ThreadTimelineFeed(
   return (
     <ThreadFeed
       {...feedProps}
+      introduction={
+        bot && feedProps.contentPresentation.kind === "ready" && !feedProps.historyControls ? (
+          <BotHome
+            bot={bot}
+            environmentId={feedProps.environmentId}
+            compact={foldResult.entries.length > 0 || feedProps.activeWorkStartedAt !== null}
+          />
+        ) : null
+      }
       feed={foldResult.entries}
       cutOffRun={cutOffRun(
         feedProps.historyControls?.hasMoreHistory ? timelineVisibleTurnItems[0]?.item : undefined,
@@ -2368,7 +2391,6 @@ function ThreadDetailBody(
                       }
                     >
                       <ThreadHandoffCard thread={props.selectedThread} />
-                      <MobileBotDutyHudBar thread={props.selectedThread} />
                       <BotInboxThreadCard thread={props.selectedThread} />
                       <ActiveWaitsCard thread={props.selectedThread} />
                     </View>

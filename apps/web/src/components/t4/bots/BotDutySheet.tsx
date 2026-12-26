@@ -1,3 +1,11 @@
+import { DutyTimes, CheckTrial, DecisionHistory } from "./BotOperations";
+import { botTime } from "@t3tools/client-runtime/t4/proactive-bots";
+import { useLocale } from "gt-react";
+import type { BotDutyTab } from "@t3tools/client-runtime/t4/proactive-bots";
+import ChatMarkdown from "../../ChatMarkdown";
+import { useThreadShell } from "~/state/entities";
+import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
+import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
@@ -11,8 +19,11 @@ import {
 } from "@t3tools/client-runtime/t4/bot-avatar";
 import {
   formatBotAutonomyLabel,
-  formatBotScopeSummary,
-  summarizeBotHeartbeat,
+  botDutyStatus,
+  botHireRetryThread,
+  type PendingBotHire,
+  botTaskStatusLabel,
+  botStatusLabel,
   type T4BotAvatarColor,
   type UnifiedBotDispatchedTask,
 } from "@t3tools/client-runtime/t4/proactive-bots";
@@ -49,13 +60,11 @@ import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowUpRightIcon,
-  BotIcon,
   CheckCircle2Icon,
   CheckIcon,
   ClockIcon,
   EyeIcon,
   EyeOffIcon,
-  GitBranchIcon,
   GlobeIcon,
   PauseIcon,
   PlayIcon,
@@ -68,7 +77,7 @@ import {
   XIcon,
   ZapIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { EnvironmentMachineIcon } from "~/components/EnvironmentMachineIcon";
 import { RelativeTimeLabel } from "~/components/sidebar/SidebarThreadRow";
@@ -96,13 +105,7 @@ import {
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
-import {
-  Sheet,
-  SheetDescription,
-  SheetHeader,
-  SheetPopup,
-  SheetTitle,
-} from "~/components/ui/sheet";
+import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "~/components/ui/sheet";
 import { Textarea } from "~/components/ui/textarea";
 import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
@@ -122,6 +125,8 @@ import {
 import { environmentServerConfigsAtom } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
+import { readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
+import { botFollowUpDraft } from "@t3tools/client-runtime/t4/proactive-bots";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
@@ -331,6 +336,7 @@ function PeerEnvironmentsPicker(props: {
 }
 
 function BotDutyForm(props: {
+  readonly initialTab?: BotDutyTab | undefined;
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId | null;
   readonly projectHint: string | null;
@@ -343,6 +349,16 @@ function BotDutyForm(props: {
   const gt = useGT();
   const m = useMessages();
   const { bot } = props;
+  const tasks = useThreadBotDispatchedTasks(props.environmentId, props.threadId);
+  const quietChecks = useThreadBotQuietChecks(props.environmentId, props.threadId);
+  const digests = useThreadBotOpenInbox(props.environmentId, props.threadId).filter(
+    (item) => item.level === "digest",
+  );
+  const respond = useAtomCommand(proactiveBotsEnvironment.respondInbox);
+  const canRespond = useAtomValue(
+    proactiveBotsEnvironment.respondInbox.permissionAtom(props.environmentId),
+  );
+  const [editing, setEditing] = useState(bot === null);
   const allProjects = useProjects();
   const { environments } = useEnvironments();
   const machineById = useEnvironmentMachines();
@@ -382,8 +398,8 @@ function BotDutyForm(props: {
   const [draftProjectIds, setDraftProjectIds] = useState<ReadonlyArray<ProjectId> | null>(null);
   const [draftPeerEnvIds, setDraftPeerEnvIds] = useState<ReadonlyArray<EnvironmentId> | null>(null);
   const [draftAutonomy, setDraftAutonomy] = useState<T4BotAutonomyLevel | null>(null);
-  const [draftCharter, setDraftCharter] = useState<string | null>(null);
-  const [draftPinboard, setDraftPinboard] = useState<string | null>(null);
+  const [draftCharter, setDraftCharter] = useState<{ text: string; rev: number } | null>(null);
+  const [draftPinboard, setDraftPinboard] = useState<{ text: string; rev: number } | null>(null);
   const [draftMaxWakes, setDraftMaxWakes] = useState<string | null>(null);
   const [selectedPlaybookId, setSelectedPlaybookId] = useState<T4BotPlaybookId | null>(null);
   const [busy, setBusy] = useState(false);
@@ -396,6 +412,10 @@ function BotDutyForm(props: {
       ? null
       : (T4_BOT_PLAYBOOKS.find((item) => item.id === selectedPlaybookId) ?? null);
 
+  const editCharter = (text: string) =>
+    setDraftCharter({ text, rev: draftCharter?.rev ?? bot?.charterRev ?? 0 });
+  const editPinboard = (text: string) =>
+    setDraftPinboard({ text, rev: draftPinboard?.rev ?? bot?.pinboardRev ?? 0 });
   const applyPlaybook = (playbook: T4BotPlaybookPreset) => {
     setSelectedPlaybookId(playbook.id);
     const localizedName = formatBotPlaybookDefaultName(playbook.id, m);
@@ -414,8 +434,8 @@ function BotDutyForm(props: {
     );
     setDraftAutonomy(playbook.autonomyLevel);
     setDraftMaxWakes(String(playbook.maxWakesPerHour));
-    setDraftCharter(playbook.charterMd);
-    setDraftPinboard(playbook.pinboardMd);
+    editCharter(playbook.charterMd);
+    editPinboard(playbook.pinboardMd);
   };
 
   const [addingProbe, setAddingProbe] = useState(false);
@@ -423,8 +443,8 @@ function BotDutyForm(props: {
   const [probeCommand, setProbeCommand] = useState("");
   const [probeIntervalSec, setProbeIntervalSec] = useState("900");
   const [probeTrust, setProbeTrust] = useState<T4BotTrustLevel>("trusted");
-  const [activeTab, setActiveTab] = useState<"instructions" | "checks" | "settings">(
-    bot === null ? "settings" : "instructions",
+  const [activeTab, setActiveTab] = useState<BotDutyTab>(
+    bot === null ? "settings" : (props.initialTab ?? "instructions"),
   );
 
   const name = draftName ?? bot?.name ?? (props.threadTitle || "Proactive Bot");
@@ -437,8 +457,8 @@ function BotDutyForm(props: {
   const assignedProjectIds = draftProjectIds ?? defaultInitialProjectIds;
   const peerEnvironmentIds = draftPeerEnvIds ?? bot?.peerEnvironmentIds ?? [];
   const autonomyLevel = draftAutonomy ?? bot?.autonomyLevel ?? "bounded";
-  const charterMd = draftCharter ?? bot?.charterMd ?? "";
-  const pinboardMd = draftPinboard ?? bot?.pinboardMd ?? "";
+  const charterMd = draftCharter?.text ?? bot?.charterMd ?? "";
+  const pinboardMd = draftPinboard?.text ?? bot?.pinboardMd ?? "";
   const maxWakesStr =
     draftMaxWakes ?? String(bot?.maxWakesPerHour ?? T4_BOT_DEFAULT_MAX_WAKES_PER_HOUR);
 
@@ -447,7 +467,40 @@ function BotDutyForm(props: {
   const overBudget =
     charterBytes > T4_BOT_CHARTER_MAX_BYTES || pinboardBytes > T4_BOT_PINBOARD_MAX_BYTES;
 
-  const handleSave = async (overrideEnabled?: boolean) => {
+  const hasEdits =
+    bot === null ||
+    draftAvatar !== undefined ||
+    [
+      draftName,
+      draftSlug,
+      draftRoleSubtitle,
+      draftAvatarText,
+      draftAvatarColor,
+      draftProjectIds,
+      draftPeerEnvIds,
+      draftAutonomy,
+      draftCharter,
+      draftPinboard,
+      draftMaxWakes,
+    ].some((value) => value !== null);
+  const toggleDuty = useAtomCommand(proactiveBotsEnvironment.upsert);
+  const [choosingTime, setChoosingTime] = useState(false);
+  const locale = useLocale();
+  const openReceipt = useNavigate();
+  const handleToggle = async () => {
+    if (!bot || busy || !props.canOperate) return;
+    setBusy(true);
+    await toggleDuty({
+      environmentId: props.environmentId,
+      input: {
+        threadId: props.threadId,
+        enabled: !bot.enabled,
+        expectedCharterRev: bot.charterRev,
+      },
+    });
+    setBusy(false);
+  };
+  const handleSave = async () => {
     const parsedMaxWakes = Math.max(
       1,
       Math.min(60, Number.parseInt(maxWakesStr, 10) || T4_BOT_DEFAULT_MAX_WAKES_PER_HOUR),
@@ -482,13 +535,16 @@ function BotDutyForm(props: {
           : bot === null
             ? { avatar: pickDefaultBotWinkfoldAvatar(props.threadId) }
             : {}),
-        enabled: overrideEnabled ?? bot?.enabled ?? true,
+        enabled: bot?.enabled ?? true,
         autonomyLevel,
         charterMd,
         pinboardMd,
         maxWakesPerHour: parsedMaxWakes,
         ...(bot
-          ? { expectedCharterRev: bot.charterRev, expectedPinboardRev: bot.pinboardRev }
+          ? {
+              expectedCharterRev: draftCharter?.rev ?? bot.charterRev,
+              expectedPinboardRev: draftPinboard?.rev ?? bot.pinboardRev,
+            }
           : {}),
       },
     });
@@ -546,6 +602,7 @@ function BotDutyForm(props: {
     setDraftCharter(null);
     setDraftPinboard(null);
     setDraftMaxWakes(null);
+    setEditing(false);
     setSelectedPlaybookId(null);
     toastManager.add(
       avatarUnsupportedByServer
@@ -679,12 +736,25 @@ function BotDutyForm(props: {
               avatarText={avatarText || null}
               avatarColor={avatarColor}
               status={bot === null ? null : bot.enabled ? "armed" : "paused"}
-              size="md"
+              size="xl"
             />
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="truncate text-sm font-semibold text-foreground">{name}</span>
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                {bot ? <span className="font-mono">{`@${bot.slug}`}</span> : null}
+                {bot?.slug ? (
+                  <button
+                    type="button"
+                    aria-label={gt`Copy handle`}
+                    className="cursor-pointer truncate font-mono hover:text-foreground"
+                    onClick={() =>
+                      void writeTextToClipboard(`@${bot.slug}`).catch(() =>
+                        toastManager.add({ type: "error", title: gt`Copy failed` }),
+                      )
+                    }
+                  >
+                    @{bot.slug}
+                  </button>
+                ) : null}
                 <span className="inline-flex items-center gap-1">
                   <EnvironmentMachineIcon kind={stationedMachineKind} className="size-3" />
                   <span>{stationedEnvironmentLabel}</span>
@@ -702,7 +772,11 @@ function BotDutyForm(props: {
                 size="xs"
                 variant="outline"
                 disabled={busy}
-                onClick={() => void handleSave(!bot.enabled)}
+                onClick={() =>
+                  bot.enabled && bot.pausedUntil !== undefined
+                    ? setChoosingTime(!choosingTime)
+                    : void handleToggle()
+                }
               >
                 {bot.enabled ? (
                   <>
@@ -734,21 +808,32 @@ function BotDutyForm(props: {
           ) : null}
         </div>
 
+        {bot?.enabled && props.canOperate && choosingTime ? (
+          <DutyTimes
+            environmentId={props.environmentId}
+            threadId={props.threadId}
+            onDone={() => setChoosingTime(false)}
+            onPause={() => void handleToggle()}
+          />
+        ) : null}
+        {bot?.pausedUntil ? (
+          <p className="text-xs text-muted-foreground">
+            {gt`Resumes`} {botTime(bot.pausedUntil, locale)}
+          </p>
+        ) : null}
         <div
           role="tablist"
           aria-label={gt`Bot configuration sections`}
-          className="grid grid-cols-3 rounded-lg border border-border/60 bg-muted p-0.5"
+          className="grid grid-cols-4 rounded-lg border border-border/60 bg-muted p-0.5"
         >
           {(
             [
-              { id: "instructions", label: gt`Instructions` },
               {
-                id: "checks",
-                label:
-                  props.sentinels.length > 0
-                    ? `${gt`Checks`} (${props.sentinels.length})`
-                    : gt`Checks`,
+                id: "instructions",
+                label: gt({ context: "Bot memory, instructions and working notes" })`Memory`,
               },
+              { id: "checks", label: gt`Checks` },
+              { id: "tasks", label: gt`Tasks` },
               { id: "settings", label: gt`Profile` },
             ] as const
           ).map((tab) => (
@@ -759,7 +844,7 @@ function BotDutyForm(props: {
               aria-selected={activeTab === tab.id}
               onClick={() => setActiveTab(tab.id)}
               className={cn(
-                "cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                "min-w-0 cursor-pointer truncate rounded-md px-1 py-1.5 text-xs font-medium transition-colors",
                 activeTab === tab.id
                   ? "bg-background text-foreground shadow-xs"
                   : "text-muted-foreground hover:text-foreground",
@@ -801,6 +886,25 @@ function BotDutyForm(props: {
           </div>
         ) : null}
 
+        {activeTab === "tasks" && bot ? (
+          <DecisionHistory
+            environmentId={props.environmentId}
+            threadId={props.threadId}
+            onOpen={(id) => {
+              useBotSheetStore.getState().closeDutySheet();
+              void openReceipt({
+                to: "/$environmentId/$threadId",
+                params: buildThreadRouteParams({
+                  environmentId: props.environmentId,
+                  threadId: id,
+                }),
+              });
+            }}
+          />
+        ) : null}
+        {activeTab === "tasks" ? (
+          <BotDispatchedTasks botEnvironmentId={props.environmentId} tasks={tasks} />
+        ) : null}
         {activeTab === "instructions" ? (
           <>
             <div className="flex flex-col gap-1.5">
@@ -828,17 +932,42 @@ function BotDutyForm(props: {
                 <Label>
                   <T>Instructions</T>
                 </Label>
-                <span className="font-mono text-2xs text-muted-foreground tabular-nums">
-                  {`${charterBytes} / ${T4_BOT_CHARTER_MAX_BYTES} B`}
-                </span>
+                {bot && props.canOperate ? (
+                  <Button
+                    size="xs"
+                    type="button"
+                    variant="ghost"
+                    onClick={() => setEditing(!editing)}
+                  >
+                    {editing ? gt`Preview` : gt`Edit`}
+                  </Button>
+                ) : null}
+                {editing ? (
+                  <span className="font-mono text-2xs text-muted-foreground tabular-nums">
+                    {`${charterBytes} / ${T4_BOT_CHARTER_MAX_BYTES} B`}
+                  </span>
+                ) : null}
               </div>
-              <Textarea
-                rows={7}
-                value={charterMd}
-                disabled={!props.canOperate || busy}
-                onChange={(event) => setDraftCharter(event.currentTarget.value)}
-                placeholder={gt`Define mission goals, routine actions allowed without asking, and redlines (release, payment, public reply) that require a Decision Card.`}
-              />
+              {editing ? (
+                <Textarea
+                  rows={7}
+                  value={charterMd}
+                  disabled={!props.canOperate || busy}
+                  onChange={(event) => editCharter(event.currentTarget.value)}
+                  placeholder={gt`Define mission goals, routine actions allowed without asking, and redlines (release, payment, public reply) that require a Decision Card.`}
+                />
+              ) : (
+                <div
+                  dir="auto"
+                  className="rounded-lg bg-muted/40 px-3 py-2.5 text-sm leading-relaxed whitespace-normal wrap-anywhere"
+                >
+                  {charterMd ? (
+                    <ChatMarkdown text={charterMd} cwd={undefined} className="text-sm" />
+                  ) : (
+                    gt`Empty`
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="flex flex-col gap-1.5">
@@ -859,7 +988,7 @@ function BotDutyForm(props: {
                       type="button"
                       size="xs"
                       variant="ghost"
-                      disabled={busy}
+                      disabled={busy || draftPinboard !== null}
                       onClick={() => void handleUndoPinboard()}
                     >
                       <RotateCcwIcon className="size-3" />
@@ -868,18 +997,33 @@ function BotDutyForm(props: {
                       </span>
                     </Button>
                   ) : null}
-                  <span className="font-mono text-2xs text-muted-foreground tabular-nums">
-                    {`${pinboardBytes} / ${T4_BOT_PINBOARD_MAX_BYTES} B`}
-                  </span>
+                  {editing ? (
+                    <span className="font-mono text-2xs text-muted-foreground tabular-nums">
+                      {`${pinboardBytes} / ${T4_BOT_PINBOARD_MAX_BYTES} B`}
+                    </span>
+                  ) : null}
                 </div>
               </div>
-              <Textarea
-                rows={5}
-                value={pinboardMd}
-                disabled={!props.canOperate || busy}
-                onChange={(event) => setDraftPinboard(event.currentTarget.value)}
-                placeholder={gt`Standing notes, temporary holds, or thresholds shared between you and the bot.`}
-              />
+              {editing ? (
+                <Textarea
+                  rows={5}
+                  value={pinboardMd}
+                  disabled={!props.canOperate || busy}
+                  onChange={(event) => editPinboard(event.currentTarget.value)}
+                  placeholder={gt`Standing notes, temporary holds, or thresholds shared between you and the bot.`}
+                />
+              ) : (
+                <div
+                  dir="auto"
+                  className="rounded-lg bg-muted/40 px-3 py-2.5 text-sm leading-relaxed whitespace-normal wrap-anywhere"
+                >
+                  {pinboardMd ? (
+                    <ChatMarkdown text={pinboardMd} cwd={undefined} className="text-sm" />
+                  ) : (
+                    gt`Empty`
+                  )}
+                </div>
+              )}
             </div>
           </>
         ) : null}
@@ -909,6 +1053,55 @@ function BotDutyForm(props: {
               />
             </div>
 
+            {bot ? (
+              <div className="flex min-w-0 flex-col gap-2">
+                <div className="h-1 overflow-hidden rounded-full bg-muted">
+                  <div
+                    className="h-full rounded-full bg-primary"
+                    style={{
+                      width: `${Math.min(100, (100 * bot.wakesLastHour) / bot.maxWakesPerHour)}%`,
+                    }}
+                  />
+                </div>
+                {props.sentinels.some(
+                  (s) => s.state === "active" && s.trustLevel === "untrusted_external",
+                ) ? (
+                  <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                    <ShieldCheckIcon className="size-3" />
+                    <T>External ingress guard</T>
+                  </span>
+                ) : null}
+                {quietChecks.length > 0 ? (
+                  <BotQuietChecksPopover
+                    threadKey={scopedThreadKey({
+                      environmentId: props.environmentId,
+                      threadId: props.threadId,
+                    })}
+                    quietChecks={quietChecks}
+                  />
+                ) : null}
+                {digests.map((item) => (
+                  <div className="flex items-center gap-1 text-xs" key={item.id}>
+                    <span className="min-w-0 flex-1 truncate">{item.title}</span>
+                    {canRespond ? (
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        aria-label={gt`Dismiss digest`}
+                        onClick={() =>
+                          void respond({
+                            environmentId: props.environmentId,
+                            input: { inboxId: item.id, wakeBot: false },
+                          })
+                        }
+                      >
+                        <XIcon className="size-3" />
+                      </Button>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            ) : null}
             {bot ? (
               <div className="flex flex-col gap-2.5">
                 <div className="flex items-center justify-between gap-2">
@@ -1036,6 +1229,9 @@ function BotDutyForm(props: {
                               {sentinel.gateCommand}
                             </p>
                           ) : null}
+                          {props.canOperate && bot?.pausedUntil !== undefined ? (
+                            <CheckTrial environmentId={props.environmentId} sentinel={sentinel} />
+                          ) : null}
                           {sentinel.alarmReason ? (
                             <p className="mt-1 text-muted-foreground">{sentinel.alarmReason}</p>
                           ) : null}
@@ -1098,20 +1294,22 @@ function BotDutyForm(props: {
               />
             </div>
 
-            <div className="flex flex-col gap-1.5">
-              <Label>
-                <T>Handle (@slug)</T>
-              </Label>
-              <Input
-                maxLength={32}
-                value={slugValue}
-                disabled={!props.canOperate || busy}
-                onChange={(event) =>
-                  setDraftSlug(event.currentTarget.value.replace(/^[@＠]+/u, "").toLowerCase())
-                }
-                placeholder={slugPlaceholder}
-              />
-            </div>
+            {bot === null || bot.slug ? (
+              <div className="flex flex-col gap-1.5">
+                <Label>
+                  <T>Handle (@slug)</T>
+                </Label>
+                <Input
+                  maxLength={32}
+                  value={slugValue}
+                  disabled={!props.canOperate || busy}
+                  onChange={(event) =>
+                    setDraftSlug(event.currentTarget.value.replace(/^[@＠]+/u, "").toLowerCase())
+                  }
+                  placeholder={slugPlaceholder}
+                />
+              </div>
+            ) : null}
 
             <div className="flex flex-col gap-1.5">
               <Label>
@@ -1161,7 +1359,7 @@ function BotDutyForm(props: {
         ) : null}
       </div>
 
-      {props.canOperate ? (
+      {props.canOperate && hasEdits && activeTab !== "tasks" ? (
         <div className="flex shrink-0 flex-col gap-2 border-t border-border/60 bg-background px-4 py-3">
           {revisionConflictMessage ? (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/45 bg-warning/10 px-2.5 py-2 text-xs">
@@ -1183,7 +1381,17 @@ function BotDutyForm(props: {
                 >
                   <T>Load latest</T>
                 </Button>
-                <Button type="button" size="xs" onClick={() => setRevisionConflictMessage(null)}>
+                <Button
+                  type="button"
+                  size="xs"
+                  onClick={() => {
+                    if (bot && draftCharter)
+                      setDraftCharter({ ...draftCharter, rev: bot.charterRev });
+                    if (bot && draftPinboard)
+                      setDraftPinboard({ ...draftPinboard, rev: bot.pinboardRev });
+                    setRevisionConflictMessage(null);
+                  }}
+                >
                   <T>Keep my edits</T>
                 </Button>
               </div>
@@ -1196,7 +1404,7 @@ function BotDutyForm(props: {
             <Button
               type="button"
               size="sm"
-              disabled={busy || overBudget}
+              disabled={busy || overBudget || revisionConflictMessage !== null}
               onClick={() => void handleSave()}
             >
               <span>{bot ? gt`Save changes` : gt`Enable Bot`}</span>
@@ -1250,21 +1458,13 @@ export function BotDutyHeaderTrigger(props: {
   const supported = useEnvironmentSupportsProactiveBots(props.environmentId);
   const bot = useThreadBot(props.environmentId, props.threadId);
   const openInbox = useThreadBotOpenInbox(props.environmentId, props.threadId);
-  const projects = useProjects();
+  const shell = useThreadShell({ environmentId: props.environmentId, threadId: props.threadId });
   const openDutySheet = useBotSheetStore((state) => state.openDutySheet);
 
   if (!supported || !bot) return null;
 
   const urgentCount = openInbox.filter((item) => item.level !== "digest").length;
-  const scopeLabel = formatBotScopeSummary(
-    bot,
-    (projectId) =>
-      projects.find(
-        (project) => project.environmentId === props.environmentId && project.id === projectId,
-      )?.title,
-    m,
-  );
-
+  const status = botDutyStatus(bot, urgentCount, shell !== null && isThreadWorking(shell));
   const handleOpen = () => {
     openDutySheet({
       environmentId: props.environmentId,
@@ -1290,11 +1490,8 @@ export function BotDutyHeaderTrigger(props: {
       >
         <SlidersHorizontalIcon className="size-3" />
         <span>
-          {urgentCount > 0
-            ? `${scopeLabel} (${urgentCount})`
-            : bot.enabled
-              ? `${scopeLabel} / v${bot.pinboardRev}`
-              : gt`Bot paused`}
+          {botStatusLabel(status, m)}
+          {urgentCount > 0 ? ` (${urgentCount})` : ""}
         </span>
       </TooltipTrigger>
       <TooltipPopup side="bottom">
@@ -1398,249 +1595,88 @@ function BotQuietChecksPopover(props: {
   );
 }
 
-function BotDispatchedTasksPopover(props: {
+function BotDispatchedTasks(props: {
   readonly botEnvironmentId: EnvironmentId;
   readonly tasks: ReadonlyArray<UnifiedBotDispatchedTask>;
 }) {
   const navigate = useNavigate();
-  const [open, setOpen] = useState(false);
-  if (props.tasks.length === 0) return null;
-
-  const blockedCount = props.tasks.filter((task) => task.status === "blocked").length;
-  const workingCount = props.tasks.filter((task) => task.status === "working").length;
-  const activeCount = blockedCount + workingCount;
-
-  const pillToneClass =
-    blockedCount > 0
-      ? "border-warning/40 bg-warning/10 text-warning-foreground"
-      : workingCount > 0
-        ? "border-info/35 bg-info/10 text-info"
-        : "border-border/70 bg-card text-foreground";
-
+  const close = useBotSheetStore((state) => state.closeDutySheet);
+  const m = useMessages();
+  const gt = useGT();
+  const open = (task: UnifiedBotDispatchedTask, draft = false) => {
+    const target = { environmentId: task.targetEnvironmentId, threadId: task.targetThreadId };
+    if (draft)
+      useComposerDraftStore
+        .getState()
+        .setPrompt(target, botFollowUpDraft(task, readComposerDraftPrompt(target) ?? "", m));
+    close();
+    void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(target) });
+  };
+  if (!props.tasks.length)
+    return (
+      <div className="py-8 text-center text-sm text-muted-foreground">
+        <T>No dispatched tasks</T>
+      </div>
+    );
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
-        render={
+    <div className="flex flex-col gap-1.5">
+      {props.tasks.map((task) => (
+        <div key={task.key} className="flex min-w-0 items-center gap-1">
           <button
             type="button"
-            className={cn(
-              "inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-2xs font-medium transition-opacity hover:opacity-90",
-              pillToneClass,
-            )}
-          />
-        }
-      >
-        <GitBranchIcon className="size-3 shrink-0" />
-        <span className="tabular-nums">
-          {activeCount > 0 ? (
-            <T>
-              <Var>{activeCount}</Var> active / <Var>{props.tasks.length}</Var> tasks
-            </T>
-          ) : (
-            <T>
-              <Var>{props.tasks.length}</Var> dispatched tasks
-            </T>
-          )}
-        </span>
-      </PopoverTrigger>
-      <PopoverPopup width="lg" padding="compact" align="end">
-        <div className="flex flex-col gap-2">
-          <div className="flex flex-col border-b border-border/60 pb-1.5">
-            <span className="text-xs font-semibold text-foreground">
-              <T>Dispatched Tasks</T>
-            </span>
-            <span className="text-2xs text-muted-foreground">
-              <T>Child and peer work sessions dispatched by this specialist</T>
-            </span>
-          </div>
-          <div className="flex max-h-72 flex-col gap-1 overflow-y-auto pr-0.5">
-            {props.tasks.map((task) => (
-              <button
-                key={task.key}
-                type="button"
-                onClick={() => {
-                  setOpen(false);
-                  void navigate({
-                    to: "/$environmentId/$threadId",
-                    params: buildThreadRouteParams({
-                      environmentId: task.targetEnvironmentId,
-                      threadId: task.targetThreadId,
-                    }),
-                  });
-                }}
-                className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-border/50 bg-card px-2.5 py-2 text-left transition-colors hover:bg-accent/50"
-              >
-                <div className="flex min-w-0 flex-1 items-start gap-2">
-                  <span
-                    aria-hidden
-                    className={cn(
-                      "mt-1 size-2 shrink-0 rounded-full",
-                      dispatchedTaskStatusDotClass(task.status),
-                    )}
-                  />
-                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="truncate text-xs font-medium text-foreground">
-                      {task.title}
-                    </span>
-                    <div className="flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
-                      {task.targetEnvironmentId !== props.botEnvironmentId ? (
-                        <>
-                          <span className="font-medium text-foreground/80">
-                            {task.targetEnvironmentLabel}
-                          </span>
-                          <span aria-hidden>/</span>
-                        </>
-                      ) : null}
-                      <span>
-                        {task.kind === "remote_delegate" ? (
-                          <T>Cross-machine delegate</T>
-                        ) : task.kind === "peer_dispatch" ? (
-                          <T>
-                            Peer task (round <Var>{task.round ?? 1}</Var>)
-                          </T>
-                        ) : (
-                          <T>Subagent</T>
-                        )}
+            onClick={() => open(task)}
+            className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-md border border-border/50 bg-card px-2.5 py-2 text-left transition-colors hover:bg-accent/50"
+          >
+            <div className="flex min-w-0 flex-1 items-start gap-2">
+              <span
+                aria-hidden
+                className={cn(
+                  "mt-1 size-2 shrink-0 rounded-full",
+                  dispatchedTaskStatusDotClass(task.status),
+                )}
+              />
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="truncate text-xs font-medium text-foreground">{task.title}</span>
+                <div className="flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
+                  {task.targetEnvironmentId !== props.botEnvironmentId ? (
+                    <>
+                      <span className="font-medium text-foreground/80">
+                        {task.targetEnvironmentLabel}
                       </span>
                       <span aria-hidden>/</span>
-                      <RelativeTimeLabel timestamp={task.updatedAt} />
-                    </div>
-                  </div>
+                    </>
+                  ) : null}
+                  <span>
+                    {task.kind === "remote_delegate" ? (
+                      <T>Cross-machine delegate</T>
+                    ) : task.kind === "peer_dispatch" ? (
+                      <T>
+                        Peer task (round <Var>{task.round ?? 1}</Var>)
+                      </T>
+                    ) : (
+                      <T>Subagent</T>
+                    )}
+                  </span>
+                  <span aria-hidden>/</span>
+                  <span>{botTaskStatusLabel(task.status, m)}</span>
+                  <span aria-hidden>/</span>
+                  <RelativeTimeLabel timestamp={task.updatedAt} />
                 </div>
-                <ArrowUpRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
-              </button>
-            ))}
-          </div>
+              </div>
+            </div>
+            <ArrowUpRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
+          </button>
+          <Button type="button" size="xs" variant="ghost" onClick={() => open(task, true)}>
+            {task.status === "failed" ? gt`Draft retry` : gt`Follow up`}
+          </Button>
         </div>
-      </PopoverPopup>
-    </Popover>
-  );
-}
-
-export function BotDutyHudStrip(props: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-}) {
-  const gt = useGT();
-  const bot = useThreadBot(props.environmentId, props.threadId);
-  const sentinels = useThreadBotSentinels(props.environmentId, props.threadId);
-  const openInbox = useThreadBotOpenInbox(props.environmentId, props.threadId);
-  const quietChecks = useThreadBotQuietChecks(props.environmentId, props.threadId);
-  const dispatchedTasks = useThreadBotDispatchedTasks(props.environmentId, props.threadId);
-  const openDutySheet = useBotSheetStore((state) => state.openDutySheet);
-  const respondInbox = useAtomCommand(proactiveBotsEnvironment.respondInbox, {
-    reportFailure: false,
-  });
-
-  if (!bot) return null;
-
-  const threadKey = scopedThreadKey({
-    environmentId: props.environmentId,
-    threadId: props.threadId,
-  });
-  const heartbeat = summarizeBotHeartbeat(props.environmentId, "", bot, sentinels);
-  const hasUntrustedGuard = sentinels.some(
-    (sentinel) => sentinel.state === "active" && sentinel.trustLevel === "untrusted_external",
-  );
-  const latestDigest = openInbox.find((item) => item.level === "digest") ?? null;
-
-  return (
-    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-muted/25 px-4 py-1 text-xs text-muted-foreground">
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        <span
-          aria-hidden
-          className={cn(
-            "size-1.5 shrink-0 rounded-full",
-            !bot.enabled
-              ? "bg-muted-foreground/50"
-              : heartbeat.failingSentinelCount > 0
-                ? "bg-destructive"
-                : "bg-success",
-          )}
-        />
-        <span className="truncate">
-          {!bot.enabled ? (
-            <T>Bot paused</T>
-          ) : heartbeat.failingSentinelCount > 0 ? (
-            <T>Sentinel probe failing: inspect Duty sheet</T>
-          ) : heartbeat.activeSentinelCount + heartbeat.activeAlarmCount > 0 ? (
-            <>
-              <T>
-                <Var>{heartbeat.activeSentinelCount + heartbeat.activeAlarmCount}</Var> active
-                probes
-              </T>
-              {heartbeat.latestCheckedAt ? (
-                <>
-                  {" / "}
-                  <T>checked</T> <RelativeTimeLabel timestamp={heartbeat.latestCheckedAt} />
-                </>
-              ) : null}
-            </>
-          ) : (
-            bot.roleSubtitle || gt`Standing by on 1v1 duty`
-          )}
-        </span>
-        {quietChecks.length > 0 ? (
-          <BotQuietChecksPopover threadKey={threadKey} quietChecks={quietChecks} />
-        ) : null}
-        {latestDigest ? (
-          <span className="inline-flex min-w-0 max-w-md items-center gap-1 rounded-full border border-border/70 bg-card px-2 py-0.5 text-2xs text-foreground">
-            <span className="truncate">{latestDigest.title}</span>
-            <button
-              type="button"
-              aria-label={gt`Dismiss digest`}
-              className="inline-flex cursor-pointer items-center text-muted-foreground hover:text-foreground"
-              onClick={() =>
-                void respondInbox({
-                  environmentId: props.environmentId,
-                  input: { inboxId: latestDigest.id, wakeBot: false },
-                })
-              }
-            >
-              <XIcon className="size-3" />
-            </button>
-          </span>
-        ) : null}
-      </div>
-
-      <div className="flex shrink-0 items-center gap-2">
-        {dispatchedTasks.length > 0 ? (
-          <BotDispatchedTasksPopover
-            botEnvironmentId={props.environmentId}
-            tasks={dispatchedTasks}
-          />
-        ) : null}
-        {hasUntrustedGuard ? (
-          <span className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-card px-2 py-0.5 text-2xs font-medium text-foreground">
-            <ShieldCheckIcon className="size-3 text-success-foreground" />
-            <span>
-              <T>External ingress guard</T>
-            </span>
-          </span>
-        ) : null}
-        <button
-          type="button"
-          onClick={() =>
-            openDutySheet({
-              environmentId: props.environmentId,
-              threadId: props.threadId,
-              projectId: bot.assignedProjectIds[0] ?? bot.projectId,
-              projectHint: null,
-              threadTitle: bot.name,
-            })
-          }
-          className="cursor-pointer rounded-sm text-2xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-        >
-          <T>
-            PinBoard v<Var>{bot.pinboardRev}</Var>
-          </T>
-        </button>
-      </div>
+      ))}
     </div>
   );
 }
 
 function GlobalBotDutySheetBody(props: {
+  readonly initialTab?: BotDutyTab | undefined;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly projectId: ProjectId | null;
@@ -1653,6 +1689,7 @@ function GlobalBotDutySheetBody(props: {
 
   return (
     <BotDutyForm
+      initialTab={props.initialTab}
       environmentId={props.environmentId}
       projectId={props.projectId}
       projectHint={props.projectHint}
@@ -1674,22 +1711,12 @@ export function GlobalBotDutySheetHost() {
       <SheetPopup side="right" layer="dialog" className="w-full max-w-lg">
         <SheetHeader>
           <SheetTitle>
-            <span className="inline-flex min-w-0 items-center gap-2">
-              <BotIcon className="size-4 shrink-0 text-success-foreground" />
-              <span className="truncate">
-                <T>Bot Settings</T>
-              </span>
-            </span>
+            <T>Bot Settings</T>
           </SheetTitle>
-          <SheetDescription>
-            <T>
-              Configure identity, linked repositories, instructions, working notes, and scheduled
-              checks.
-            </T>
-          </SheetDescription>
         </SheetHeader>
         {target ? (
           <GlobalBotDutySheetBody
+            initialTab={target.initialTab}
             key={`${target.environmentId}:${target.threadId}`}
             environmentId={target.environmentId}
             threadId={target.threadId}
@@ -1710,7 +1737,6 @@ export function HireBotDialogHost() {
   const hireOpen = useBotSheetStore((state) => state.hireOpen);
   const hireEnvironmentId = useBotSheetStore((state) => state.hireEnvironmentId);
   const closeHireDialog = useBotSheetStore((state) => state.closeHireDialog);
-  const setSidebarBotsOnlyFilter = useBotSheetStore((state) => state.setSidebarBotsOnlyFilter);
 
   const { environments } = useEnvironments();
   const machineById = useEnvironmentMachines();
@@ -1775,8 +1801,10 @@ export function HireBotDialogHost() {
     }
   };
 
+  const pendingHire = useRef<PendingBotHire | "busy" | null>(null);
+
   const handleHire = async () => {
-    if (!effectiveEnvId) return;
+    if (!effectiveEnvId || pendingHire.current === "busy") return;
     const serverConfig = serverConfigs.get(effectiveEnvId);
     const envProjects = allProjects.filter((p) => p.environmentId === effectiveEnvId);
     const scratchOrFirst = envProjects.find((p) => p.isScratch) ?? envProjects[0] ?? null;
@@ -1803,33 +1831,43 @@ export function HireBotDialogHost() {
     }
 
     const preset = T4_BOT_PLAYBOOKS.find((p) => p.id === playbookId) ?? initialPreset;
-    const threadId = newThreadId();
     const trimmedName = name.trim() || formatBotPlaybookDefaultName(preset.id, m) || gt`New Bot`;
+    const target = {
+      environmentId: effectiveEnvId,
+      projectId: anchorProjectId,
+      title: trimmedName,
+    };
+    const retryThreadId = botHireRetryThread(pendingHire.current, target);
+    const threadId = retryThreadId ?? newThreadId();
+    pendingHire.current = "busy";
     setBusy(true);
 
-    const created = await createThreadCmd({
-      environmentId: effectiveEnvId,
-      input: {
-        threadId,
-        projectId: anchorProjectId,
-        title: trimmedName,
-        modelSelection,
-        runtimeMode: "auto",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-      },
-    });
-    if (created._tag === "Failure") {
-      setBusy(false);
-      if (isAtomCommandInterrupted(created)) return;
-      const err = squashAtomCommandFailure(created);
-      toastManager.add({
-        type: "error",
-        title: gt`Could not create Bot session`,
-        description: err instanceof Error ? err.message : gt`Try again.`,
+    if (retryThreadId === null) {
+      const created = await createThreadCmd({
+        environmentId: effectiveEnvId,
+        input: {
+          threadId,
+          projectId: anchorProjectId,
+          title: trimmedName,
+          modelSelection,
+          runtimeMode: "auto",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        },
       });
-      return;
+      if (created._tag === "Failure") {
+        pendingHire.current = null;
+        setBusy(false);
+        if (isAtomCommandInterrupted(created)) return;
+        const err = squashAtomCommandFailure(created);
+        toastManager.add({
+          type: "error",
+          title: gt`Could not create Bot session`,
+          description: err instanceof Error ? err.message : gt`Try again.`,
+        });
+        return;
+      }
     }
 
     const promoted = await upsertBot({
@@ -1852,6 +1890,7 @@ export function HireBotDialogHost() {
       },
     });
     if (promoted._tag === "Failure") {
+      pendingHire.current = { ...target, threadId };
       setBusy(false);
       if (isAtomCommandInterrupted(promoted)) return;
       const err = squashAtomCommandFailure(promoted);
@@ -1885,10 +1924,10 @@ export function HireBotDialogHost() {
     }
 
     const avatarUnsupportedByServer = promoted.value.bot.avatar === undefined;
+    pendingHire.current = null;
     setBusy(false);
     setAvatarPickerOpen(false);
     closeHireDialog();
-    setSidebarBotsOnlyFilter(true);
     if (sentinelError !== null) {
       toastManager.add({
         type: "error",
@@ -1914,7 +1953,15 @@ export function HireBotDialogHost() {
   };
 
   return (
-    <Dialog open={hireOpen} onOpenChange={(open) => !open && closeHireDialog()}>
+    <Dialog
+      open={hireOpen}
+      onOpenChange={(open) => {
+        if (!open && pendingHire.current !== "busy") {
+          pendingHire.current = null;
+          closeHireDialog();
+        }
+      }}
+    >
       <DialogPopup className="max-w-lg">
         <DialogHeader>
           <DialogTitle>
@@ -2082,7 +2129,10 @@ export function HireBotDialogHost() {
           </div>
         </DialogPanel>
         <DialogFooter>
-          <DialogClose render={<Button type="button" variant="outline" size="sm" />}>
+          <DialogClose
+            disabled={busy}
+            render={<Button type="button" variant="outline" size="sm" />}
+          >
             <T>Cancel</T>
           </DialogClose>
           <Button

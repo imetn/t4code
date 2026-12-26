@@ -455,6 +455,100 @@ it.effect(
 );
 
 it.effect(
+  "runs a saved gate without advancing it and resumes duty and decisions independently",
+  () =>
+    Effect.gen(function* () {
+      const thread = yield* createThread("duty-timer");
+      const bots = yield* BotService.BotService;
+      const reactor = yield* BotSentinelReactor.BotSentinelReactor;
+      yield* bots.upsertBot({ threadId: thread.id, name: "Maintainer" });
+      yield* sendMessage(thread.id, "seed-active");
+      const now = yield* DateTime.now;
+      const after = (minutes: number) => DateTime.formatIso(DateTime.add(now, { minutes }));
+      const { sentinel } = yield* bots.upsertSentinel({
+        botThreadId: thread.id,
+        kind: "scheduled_gate",
+        sentinelKey: "ci",
+        gateCommand: "probe",
+        intervalSeconds: 600,
+        nextDueAt: after(0),
+      });
+      const trial = {
+        botThreadId: thread.id,
+        sentinelId: sentinel.id,
+        expectedUpdatedAt: sentinel.updatedAt,
+      };
+      expect(yield* bots.testCheck(trial)).toEqual({ outcome: "wake", output: "WAKE:build" });
+      expect((yield* bots.getSnapshot()).sentinels[0]).toEqual(sentinel);
+      expect(yield* wakeMessages(thread.id)).toHaveLength(0);
+      const card = yield* callBotTool(thread.id, "t4_bot_submit_inbox", {
+        level: "decision",
+        title: "Review build",
+        summaryMd: "Ready",
+        options: [
+          { id: "hold", label: "Hold" },
+          { id: "approve", label: "Approve" },
+        ],
+      });
+      expect(card.isFailure).toBe(false);
+      const inboxId = card.result.item.id;
+      yield* bots.schedule({ kind: "snooze", inboxId, until: after(2) });
+      yield* bots.schedule({ kind: "pause", threadId: thread.id, until: after(1) });
+      const paused = yield* bots.getSnapshot();
+      expect(paused.bots[0]).toMatchObject({ enabled: false, pausedUntil: after(1) });
+      expect(paused.inbox[0]?.snoozedUntil).toBe(after(2));
+      yield* reactor.sweep();
+      expect((yield* bots.getSnapshot()).sentinels[0]?.lastCheckedAt).toBeNull();
+      yield* TestClock.adjust("60 seconds");
+      yield* reactor.sweep();
+      const active = yield* bots.getSnapshot();
+      expect(active.bots[0]).toMatchObject({ enabled: true, pausedUntil: null });
+      expect(active.bots[0]?.activity?.[0]).toMatchObject({ checks: 1, wakes: 1, received: 1 });
+      const status = yield* callBotTool(thread.id, "t4_bot_sentinel_status", {});
+      expect(status.result.bot.activity?.[0]).toMatchObject({
+        checks: 1,
+        wakes: 1,
+        highlight: null,
+      });
+      expect(active.inbox[0]?.snoozedUntil).toBe(after(2));
+      expect(yield* bots.testCheck(trial).pipe(Effect.flip)).toMatchObject({
+        code: "invalid_request",
+      });
+      yield* TestClock.adjust("60 seconds");
+      yield* reactor.sweep();
+      expect((yield* bots.getSnapshot()).inbox[0]).toMatchObject({
+        snoozedUntil: null,
+        deliveryStatus: "delivered",
+        resolutionStatus: "open",
+      });
+      yield* bots.schedule({ kind: "pause", threadId: thread.id, until: after(3) });
+      yield* bots.demoteBot({ threadId: thread.id });
+      yield* TestClock.adjust("60 seconds");
+      yield* reactor.sweep();
+      expect((yield* bots.getSnapshot()).bots[0]).toMatchObject({
+        enabled: false,
+        pausedUntil: null,
+      });
+    }).pipe(
+      Effect.provide(
+        makeBotTestLayer({
+          runProcess: () =>
+            Effect.succeed({
+              stdout: "WAKE:build",
+              stderr: "",
+              code: ChildProcessSpawner.ExitCode(0),
+              timedOut: false,
+              stdoutTruncated: false,
+              stderrTruncated: false,
+              stdoutInvalidUtf8: false,
+              stderrInvalidUtf8: false,
+            }),
+        }),
+      ),
+    ),
+);
+
+it.effect(
   "tracks inbox delivery receipts with exponential retry, supersedes duplicate dedupeKeys, and detects snapshot drift on user approval",
   () =>
     Effect.gen(function* () {
@@ -575,6 +669,13 @@ it.effect(
         expect(driftedApproval.snapshotStatus).toBe("drifted");
         expect(driftedApproval.wokeBot).toBe(true);
         expect(driftedApproval.item.resolutionStatus).toBe("answered");
+        const receipt = (yield* bots.getSnapshot()).inbox.find(
+          (item) => item.id === updatedCard.result.item.id,
+        );
+        expect(receipt).toMatchObject({
+          resumeStatus: "dispatched",
+          resumedRunStatus: expect.any(String),
+        });
         const wakes = yield* wakeMessages(thread.id);
         expect(wakes.at(-1)?.text).toContain("SNAPSHOT_DRIFT_DETECTED");
 

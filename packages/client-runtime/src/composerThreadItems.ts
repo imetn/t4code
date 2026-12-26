@@ -113,7 +113,7 @@ export function matchComposerBotItems(
   const currentIsCompany = input.currentIsCompanyRealm === true;
 
   const eligible = input.bots.filter((candidate) => {
-    if (!candidate.bot.enabled) return false;
+    if (!candidate.bot.enabled || !candidate.bot.slug) return false;
     if (
       candidate.environmentId === input.environmentId &&
       candidate.bot.threadId === input.excludeThreadId
@@ -183,7 +183,7 @@ export function matchComposerBotItems(
       label: candidate.bot.name,
       description,
       isBot: true,
-      botSlug: candidate.bot.slug,
+      ...(candidate.bot.slug ? { botSlug: candidate.bot.slug } : {}),
       botAvatar: candidate.bot.avatar ?? null,
       botAvatarText: candidate.bot.avatarText,
       botAvatarColor: candidate.bot.avatarColor,

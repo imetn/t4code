@@ -464,7 +464,7 @@ export const ChatHeader = memo(function ChatHeader({
                   className="group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 />
               }
-              label={<div dir={textDirection(activeThreadTitle)}>{activeThreadTitle}</div>}
+              label={<div dir={textDirection(displayHeaderTitle)}>{displayHeaderTitle}</div>}
             >
               {activeBot ? (
                 <BotAvatarBadge
@@ -474,10 +474,10 @@ export const ChatHeader = memo(function ChatHeader({
                   avatarText={activeBot.avatarText}
                   avatarColor={activeBot.avatarColor}
                   status={
-                    !activeBot.enabled
-                      ? "paused"
-                      : activeBotInbox.some((item) => item.level !== "digest")
-                        ? "decision"
+                    activeBotInbox.some((item) => item.level !== "digest")
+                      ? "decision"
+                      : !activeBot.enabled
+                        ? "paused"
                         : "armed"
                   }
                   size="inline"
@@ -487,6 +487,11 @@ export const ChatHeader = memo(function ChatHeader({
               <h2 className="min-w-0" dir={textDirection(displayHeaderTitle)}>
                 <WorkspaceBreadcrumbText>{displayHeaderTitle}</WorkspaceBreadcrumbText>
               </h2>
+              {activeBot?.slug ? (
+                <span className="hidden max-w-36 truncate font-mono text-xs text-muted-foreground lg:block">
+                  @{activeBot.slug}
+                </span>
+              ) : null}
               {activeBot && stationedEnvLabel ? (
                 <Badge variant="outline" size="sm" className="ml-1 shrink-0">
                   <EnvironmentMachineIcon kind={stationedMachineKind} className="size-3" />
@@ -508,7 +513,7 @@ export const ChatHeader = memo(function ChatHeader({
                   dir={textDirection(activeThreadTitle)}
                 />
               }
-              label={<div dir={textDirection(activeThreadTitle)}>{activeThreadTitle}</div>}
+              label={<div dir={textDirection(displayHeaderTitle)}>{displayHeaderTitle}</div>}
             >
               <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
             </SharedTooltipTrigger>
@@ -543,7 +548,7 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
-      {isServerThread && originTitle === null ? (
+      {activeBot && isServerThread && originTitle === null ? (
         <BotDutyHeaderTrigger
           environmentId={activeThreadEnvironmentId}
           projectId={activeProject?.id ?? null}
@@ -554,7 +559,7 @@ export const ChatHeader = memo(function ChatHeader({
           threadTitle={activeThreadTitle}
         />
       ) : null}
-      {activeProject !== null && !activeProject.isScratch ? (
+      {!activeBot && activeProject !== null && !activeProject.isScratch ? (
         <ProjectTodosHeaderTrigger
           environmentId={activeThreadEnvironmentId}
           projectId={activeProject.id}

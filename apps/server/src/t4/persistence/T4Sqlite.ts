@@ -462,6 +462,52 @@ const migrateBotInboxTaskOwnership = Effect.fn("T4Sqlite.migration.011_BotInboxT
   },
 );
 
+const migrateBotDutyTimers = Effect.fn("T4Sqlite.migration.012_BotDutyTimers")(function* (
+  sql: SqlClient.SqlClient,
+) {
+  const columns = Effect.fn("T4Sqlite.botColumns")(function* (table: string) {
+    const rows = yield* sql<{ readonly name: string }>`PRAGMA table_info(${sql(table)})`;
+    return new Set(rows.map((r) => r.name));
+  });
+  const bots = yield* columns("t4_bots");
+  const inbox = yield* columns("t4_bot_inbox");
+  const sentinels = yield* columns("t4_bot_sentinels");
+  if (bots.size && !bots.has("paused_until"))
+    yield* sql`ALTER TABLE t4_bots ADD COLUMN paused_until TEXT`;
+  if (inbox.size && !inbox.has("snoozed_until"))
+    yield* sql`ALTER TABLE t4_bot_inbox ADD COLUMN snoozed_until TEXT`;
+  if (inbox.size)
+    yield* sql`CREATE INDEX IF NOT EXISTS idx_t4_bot_snooze ON t4_bot_inbox(snoozed_until) WHERE snoozed_until IS NOT NULL`;
+  if (inbox.has("created_at"))
+    yield* sql`CREATE INDEX IF NOT EXISTS idx_t4_bot_received ON t4_bot_inbox(bot_thread_id,created_at DESC)`;
+  if (inbox.has("answered_at"))
+    yield* sql`CREATE INDEX IF NOT EXISTS idx_t4_bot_answered ON t4_bot_inbox(bot_thread_id,answered_at) WHERE resolution_status='answered'`;
+  yield* sql`CREATE TABLE IF NOT EXISTS t4_bot_daily (
+      thread_id TEXT NOT NULL REFERENCES t4_bots(thread_id) ON DELETE CASCADE,
+      day TEXT NOT NULL, checks INTEGER NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0, wakes INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY(thread_id,day)
+    )`;
+  // Count committed probes, including silent ones. The bounded quiet-check log only covers model turns.
+  if (sentinels.has("last_checked_at"))
+    yield* sql`CREATE TRIGGER IF NOT EXISTS t4_bot_check_count AFTER UPDATE OF last_checked_at ON t4_bot_sentinels
+      WHEN NEW.kind = 'scheduled_gate' AND NEW.last_checked_at IS NOT NULL AND NEW.last_checked_at IS NOT OLD.last_checked_at
+      BEGIN
+        INSERT INTO t4_bot_daily(thread_id,day,checks,failures)
+        VALUES(NEW.bot_thread_id,date(NEW.last_checked_at,'localtime'),1,CASE WHEN NEW.last_error IS NULL THEN 0 ELSE 1 END)
+        ON CONFLICT(thread_id,day) DO UPDATE SET checks=checks+1, failures=failures+excluded.failures;
+      END`;
+  if (bots.has("recent_wakes_json"))
+    yield* sql`CREATE TRIGGER IF NOT EXISTS t4_bot_wake_count AFTER UPDATE OF recent_wakes_json ON t4_bots
+      WHEN NEW.recent_wakes_json IS NOT OLD.recent_wakes_json AND NEW.recent_wakes_json <> '[]'
+      BEGIN
+        INSERT INTO t4_bot_daily(thread_id,day,wakes)
+        VALUES(NEW.thread_id,date(NEW.updated_at,'localtime'),1)
+        ON CONFLICT(thread_id,day) DO UPDATE SET wakes=wakes+1;
+      END`;
+  yield* sql`CREATE TRIGGER IF NOT EXISTS t4_bot_daily_retention AFTER INSERT ON t4_bot_daily
+      BEGIN DELETE FROM t4_bot_daily WHERE thread_id=NEW.thread_id AND day < date(NEW.day,'-7 days'); END`;
+});
+
 const T4_MIGRATIONS: ReadonlyArray<T4Migration> = [
   {
     id: 1,
@@ -482,6 +528,7 @@ const T4_MIGRATIONS: ReadonlyArray<T4Migration> = [
   { id: 9, name: "009_BotSlugs", up: migrateBotSlugs },
   { id: 10, name: "010_BotInboxResumeThread", up: migrateBotInboxResumeThread },
   { id: 11, name: "011_BotInboxTaskOwnership", up: migrateBotInboxTaskOwnership },
+  { id: 12, name: "012_BotDutyTimers", up: migrateBotDutyTimers },
 ];
 
 export class T4Sqlite extends Context.Service<

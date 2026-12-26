@@ -1,7 +1,19 @@
+import type {
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
+import * as Schema from "effect/Schema";
+import { parseInlineMarkdown } from "../composerEditor/richText.ts";
+import { readT3ToolResult } from "../t3ToolSummary.ts";
 import {
   deriveBotMonogram,
   T4_BOT_AVATAR_COLORS,
   T4_BOT_CONSULT_THREAD_TAG,
+  T4_BOT_TASK_THREAD_TAG,
+  T4BotAskResult,
+  T4BotConsultResult,
   T4_BOT_DISPATCHED_TASKS_LIMIT,
   type T4Bot,
   type T4BotAutonomyLevel,
@@ -16,6 +28,8 @@ import {
 } from "@t3tools/contracts/t4/bot";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import * as DateTime from "effect/DateTime";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type * as Atom from "effect/reactivity/Atom";
 import { mSource, msg } from "gt-i18n";
@@ -30,7 +44,25 @@ import {
 } from "../state/runtime.ts";
 import { isThreadWorking } from "../state/threadInbox.ts";
 
+interface BotHireTarget {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly title: string;
+}
+
+export type PendingBotHire = BotHireTarget & { readonly threadId: ThreadId };
+
+export function botHireRetryThread(pending: PendingBotHire | null, target: BotHireTarget) {
+  return pending?.environmentId === target.environmentId &&
+    pending.projectId === target.projectId &&
+    pending.title === target.title
+    ? pending.threadId
+    : null;
+}
+
 export interface EnvironmentProactiveBotsState {
+  readonly retrying?: boolean;
+  readonly receipts: ReadonlyArray<T4BotInboxItem>;
   readonly botsByThreadId: ReadonlyMap<ThreadId, T4Bot>;
   readonly sentinelsByThreadId: ReadonlyMap<ThreadId, ReadonlyArray<T4BotSentinel>>;
   readonly openInboxByThreadId: ReadonlyMap<ThreadId, ReadonlyArray<T4BotInboxItem>>;
@@ -44,6 +76,7 @@ export const EMPTY_BOT_INBOX: ReadonlyArray<T4BotInboxItem> = [];
 export const EMPTY_BOT_QUIET_CHECKS: ReadonlyArray<T4BotQuietCheck> = [];
 export const EMPTY_BOT_DISPATCHED_TASKS: ReadonlyArray<T4BotDispatchedPeerTask> = [];
 export const EMPTY_PROACTIVE_BOTS_STATE: EnvironmentProactiveBotsState = {
+  receipts: [],
   botsByThreadId: new Map(),
   sentinelsByThreadId: new Map(),
   openInboxByThreadId: new Map(),
@@ -98,7 +131,7 @@ export function applyBotEventForEnvironment(
   }
 
   const openInbox = inbox
-    .filter((item) => item.resolutionStatus === "open")
+    .filter((item) => item.resolutionStatus === "open" && !item.snoozedUntil)
     .sort(compareBotInboxPriority);
   const inboxGrouped = new Map<ThreadId, T4BotInboxItem[]>();
   for (const item of openInbox) {
@@ -124,11 +157,44 @@ export function applyBotEventForEnvironment(
   return {
     botsByThreadId,
     sentinelsByThreadId: sentinelsGrouped,
+    receipts: inbox
+      .filter(
+        (item) =>
+          (item.snoozedUntil && item.resolutionStatus === "open") ||
+          (item.resolutionStatus === "answered" && item.level !== "digest"),
+      )
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
     openInboxByThreadId: inboxGrouped,
     openInbox,
     quietChecksByThreadId: quietGrouped,
     dispatchedTasksByThreadId: dispatchedGrouped,
   };
+}
+
+const isAuthorizationError = Schema.is(EnvironmentAuthorizationError);
+
+export function observeBotRegistry<E, R>(stream: Stream.Stream<T4BotEvent, E, R>) {
+  // Transport reconnection belongs to the supervisor. Only retry a failed registry read.
+  return stream.pipe(
+    Stream.catch((error) =>
+      isAuthorizationError(error)
+        ? Stream.fail(error)
+        : Stream.concat(Stream.succeed(null), Stream.fail(error)),
+    ),
+    Stream.retry(
+      Schedule.spaced("15 seconds").pipe(
+        Schedule.while((meta) => !isAuthorizationError(meta.input)),
+      ),
+    ),
+    Stream.scan(
+      () => EMPTY_PROACTIVE_BOTS_STATE,
+      (previous, event) =>
+        event === null
+          ? { ...previous, retrying: true }
+          : applyBotEventForEnvironment(previous, event),
+    ),
+    Stream.drop(1),
+  );
 }
 
 export function createProactiveBotsEnvironmentAtoms<R, E>(
@@ -139,11 +205,7 @@ export function createProactiveBotsEnvironmentAtoms<R, E>(
       label: "environment-subscription:proactive-bots",
       tag: WS_METHODS.botsSubscribe,
       idleTtlMs: 5_000,
-      transform: (stream) =>
-        stream.pipe(
-          Stream.scan(() => EMPTY_PROACTIVE_BOTS_STATE, applyBotEventForEnvironment),
-          Stream.drop(1),
-        ),
+      transform: observeBotRegistry,
     }),
     upsert: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:bots:upsert",
@@ -156,6 +218,14 @@ export function createProactiveBotsEnvironmentAtoms<R, E>(
     undoPinboard: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:bots:undo-pinboard",
       tag: WS_METHODS.botsUndoPinboard,
+    }),
+    schedule: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:bots:schedule",
+      tag: WS_METHODS.botsSchedule,
+    }),
+    testCheck: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:bots:test-check",
+      tag: WS_METHODS.botsTestCheck,
     }),
     upsertSentinel: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:bots:upsert-sentinel",
@@ -174,6 +244,453 @@ export function createProactiveBotsEnvironmentAtoms<R, E>(
       tag: WS_METHODS.botsAckInboxDelivery,
     }),
   };
+}
+
+type BotTimelineEntry =
+  | {
+      readonly kind: string;
+      readonly id: string;
+      readonly entry?: { readonly projectedItem?: OrchestrationV2ProjectedTurnItem };
+      readonly projectedItem?: OrchestrationV2ProjectedTurnItem;
+    }
+  | {
+      readonly type: string;
+      readonly id: string;
+      readonly activities?: readonly { readonly projectedItem: OrchestrationV2ProjectedTurnItem }[];
+    };
+
+// Work groups get different ids when expanded. Anchor their results to the following message instead.
+export function indexBotActivity(entries: readonly BotTimelineEntry[]) {
+  const before = new Map<string, OrchestrationV2ProjectedTurnItem[]>();
+  let pending: OrchestrationV2ProjectedTurnItem[] = [];
+  function collect(row: OrchestrationV2ProjectedTurnItem | undefined) {
+    const item = row?.item;
+    if (
+      !row ||
+      item?.type !== "dynamic_tool" ||
+      item.outputExpired ||
+      !item.toolName?.includes("t4_bot_")
+    )
+      return;
+    const tool = resolveT3McpToolId(item.toolName);
+    if (tool === "t4_bot_ask" || tool === "t4_bot_consult") pending.push(row);
+  }
+  for (const entry of entries) {
+    if (("kind" in entry ? entry.kind : entry.type) === "message") {
+      if (pending.length) {
+        before.set(entry.id, pending);
+        pending = [];
+      }
+    } else if ("kind" in entry) {
+      collect(entry.entry?.projectedItem ?? entry.projectedItem);
+    } else if (entry.activities) {
+      for (const activity of entry.activities) collect(activity.projectedItem);
+    }
+  }
+  return { before, tail: pending };
+}
+
+const parseAsk = Schema.decodeUnknownOption(T4BotAskResult);
+const parseConsult = Schema.decodeUnknownOption(T4BotConsultResult);
+export function botActivityResult(
+  item: Pick<Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>, "toolName" | "output">,
+) {
+  const tool = resolveT3McpToolId(item.toolName);
+  if (tool !== "t4_bot_ask" && tool !== "t4_bot_consult") return null;
+  const result = readT3ToolResult(item.output);
+  if (result.failed || !result.data) return null;
+  const parsed = tool === "t4_bot_ask" ? parseAsk(result.data) : parseConsult(result.data);
+  return parsed._tag === "Some" ? parsed.value : null;
+}
+
+export function botActivityTarget(result: T4BotAskResult | T4BotConsultResult) {
+  return {
+    environmentId: result.environmentId,
+    threadId: "targetThreadId" in result ? result.targetThreadId : result.consultThreadId,
+  };
+}
+
+type ActivityShell = Pick<
+  EnvironmentThreadShell,
+  "environmentId" | "id" | "latestRun" | "lineage" | "tags" | "archivedAt"
+> & { readonly source?: { readonly tags?: readonly string[] | undefined } | undefined };
+export function botActivityState(
+  result: T4BotAskResult | T4BotConsultResult,
+  shell: ActivityShell | null,
+  m: M = mSource,
+) {
+  const ask = "targetThreadId" in result ? result : null;
+  const current =
+    ask &&
+    ask.targetRunId &&
+    shell &&
+    shell.environmentId === ask.environmentId &&
+    shell.id === ask.targetThreadId &&
+    shell.latestRun?.runId === ask.targetRunId
+      ? shell.latestRun
+      : null;
+  const stop =
+    ask &&
+    current &&
+    shell &&
+    ask.deliveryMode === "isolated_task" &&
+    shell.id !== ask.botThreadId &&
+    shell.archivedAt === null &&
+    shell.lineage.relationshipToParent === "subagent" &&
+    shell.lineage.parentThreadId === ask.botThreadId &&
+    !shell.lineage.sideChat &&
+    (shell.tags?.includes(T4_BOT_TASK_THREAD_TAG) ||
+      shell.source?.tags?.includes(T4_BOT_TASK_THREAD_TAG)) &&
+    (current.status === "running" || current.status === "waiting" || current.status === "starting")
+      ? { threadId: shell.id, runId: current.runId }
+      : null;
+  const status = current?.status ?? result.status;
+  return {
+    stop,
+    label: botTaskStatusLabel(status, m, current !== null),
+    title: ask ? m(msg("Task")) : m(msg("Consultation")),
+    detail: "reply" in result ? result.reply || result.reason : null,
+  };
+}
+
+export function botTaskStatusLabel(
+  status: BotDispatchedTaskStatus | T4BotAskResult["status"] | T4BotConsultResult["status"],
+  m: M,
+  live = true,
+) {
+  switch (status) {
+    case "completed":
+      return m(msg("Completed"));
+    case "timed_out":
+      return m(msg("Timed out"));
+    case "blocked":
+    case "waiting":
+      return m(msg("Waiting"));
+    case "failed":
+      return m(msg("Failed"));
+    case "interrupted":
+    case "cancelled":
+    case "rolled_back":
+      return m(msg("Stopped"));
+    default:
+      return live ? m(msg("Working")) : m(msg("Sent"));
+  }
+}
+
+export function botDeadline(delay: "hour" | "morning", now = DateTime.nowUnsafe()) {
+  if (delay === "hour") return DateTime.formatIso(DateTime.add(now, { hours: 1 }));
+  const tomorrow = DateTime.add(DateTime.setZone(now, DateTime.zoneMakeLocal()), { days: 1 });
+  return DateTime.formatIso(
+    DateTime.setParts(tomorrow, { hour: 9, minute: 0, second: 0, millisecond: 0 }),
+  );
+}
+
+export function botTime(iso: string, locale: string) {
+  return new Intl.DateTimeFormat(locale, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(Date.parse(iso));
+}
+
+export function botTrialLabel(outcome: "silent" | "wake" | "failed", m: M) {
+  return outcome === "failed"
+    ? m(msg("Check failed"))
+    : outcome === "wake"
+      ? m(msg("Would wake Bot"))
+      : m(msg("No wake needed"));
+}
+
+function botReceiptLabel(item: T4BotInboxItem, m: M) {
+  if (item.snoozedUntil) return m(msg("Remind me"));
+  if (item.resumedRunStatus === "queued" || item.resumedRunStatus === "preparing")
+    return m(msg("Waiting to resume"));
+  if (item.resumedRunStatus) return botTaskStatusLabel(item.resumedRunStatus, m);
+  switch (item.resumeStatus) {
+    case "failed":
+      return m(msg("Could not resume"));
+    case "pending":
+      return m(msg("Waiting to resume"));
+    case "dispatched":
+      return m(msg("Sent"));
+    default:
+      return m(msg("Answered"));
+  }
+}
+
+export function botReceiptDetail(item: T4BotInboxItem, m: M, locale: string) {
+  return [
+    item.options.find((o) => o.id === item.selectedOptionId)?.label,
+    botReceiptLabel(item, m),
+    item.snoozedUntil ? botTime(item.snoozedUntil, locale) : null,
+  ]
+    .filter(Boolean)
+    .join(" / ");
+}
+
+export function latestBotReceipt(state: EnvironmentProactiveBotsState, threadId: ThreadId) {
+  return state.receipts.find(
+    (item) =>
+      item.botThreadId === threadId &&
+      item.level !== "digest" &&
+      (item.snoozedUntil ||
+        (item.resumeStatus && item.resumeStatus !== "none" && item.resumeStatus !== "skipped")),
+  );
+}
+
+export function botFollowUpDraft(task: UnifiedBotDispatchedTask, previous: string, m: M) {
+  const text =
+    task.status === "failed"
+      ? m(msg("Retry the failed task. Check what already succeeded before continuing."))
+      : m(msg("Follow up on this task and report progress and any blockers."));
+  const line = task.title + " / " + text;
+  return previous.endsWith(line) ? previous : (previous.trim() ? previous + "\n\n" : "") + line;
+}
+
+export function botWorkSummary(
+  record: {
+    bot: T4Bot;
+    sentinels: readonly T4BotSentinel[];
+    urgentInbox: readonly T4BotInboxItem[];
+  },
+  tasks: readonly UnifiedBotDispatchedTask[],
+  m: M,
+) {
+  const broken = record.sentinels.find((s) => s.state === "active" && s.consecutiveFailures > 0);
+  const active = tasks.filter((task) => task.status === "working" || task.status === "blocked");
+  const blocked = active.find((task) => task.status === "blocked");
+  const failed = tasks.find((task) => task.status === "failed");
+  const alert =
+    record.urgentInbox[0]?.title ?? broken?.sentinelKey ?? blocked?.title ?? failed?.title;
+  const title = active.find((task) => task.title !== alert)?.title;
+  const workload = active.length
+    ? [m(msg("Tasks")) + " " + active.length, title].filter(Boolean).join(" / ")
+    : null;
+  const { bot } = record;
+  const state = !bot.enabled
+    ? m(msg("Paused"))
+    : broken
+      ? m(msg("Check failed"))
+      : blocked
+        ? m(msg("Waiting"))
+        : failed && !active.length
+          ? m(msg("Failed"))
+          : record.urgentInbox.length
+            ? m(msg("Needs decision"))
+            : m(msg("On duty"));
+  return {
+    alert,
+    state,
+    workload,
+    budget: m(msg`Used ${{ used: bot.wakesLastHour }} / ${{ cap: bot.maxWakesPerHour }} this hour`),
+  };
+}
+export function botDailyStats(bot: T4Bot, index: number, m: M) {
+  const day = bot.activity?.[index];
+  if (!day) return null;
+  return {
+    day: day.day,
+    highlight: day.highlight,
+    cells: [
+      [m(msg("Checks")), day.checks],
+      [m(msg("Failed")), day.failures],
+      [m(msg("Wakes")), day.wakes],
+      [m(msg("Received")), day.received],
+      [m(msg("Answered")), day.answered],
+    ] as const,
+  };
+}
+
+export function botSummarySpans(summary: string) {
+  let offset = 0;
+  return parseInlineMarkdown(summary).map((span) => {
+    const start = offset;
+    offset += span.text.length;
+    return { ...span, start };
+  });
+}
+
+export type BotDutyTab = "instructions" | "checks" | "tasks" | "settings";
+
+export function botHomeSubtitle(bot: T4Bot, m: M) {
+  return (
+    bot.roleSubtitle.trim() ||
+    (bot.charterMd.trim() ? m(msg("View instructions")) : m(msg("Set responsibilities")))
+  );
+}
+
+export interface BotHomeRow {
+  readonly tab: BotDutyTab;
+  readonly label: string;
+  readonly detail: string;
+  readonly timestamp?: string | null;
+  readonly attention?: boolean;
+}
+
+export function botHomeRows(
+  input: {
+    readonly bot: T4Bot;
+    readonly compact?: boolean;
+    readonly tasks: ReadonlyArray<Pick<UnifiedBotDispatchedTask, "status" | "title" | "updatedAt">>;
+    readonly checks: ReadonlyArray<Pick<T4BotQuietCheck, "createdAt" | "summary">>;
+    readonly sentinels: ReadonlyArray<T4BotSentinel>;
+  },
+  m: M = mSource,
+): readonly BotHomeRow[] {
+  const { bot, tasks, checks, sentinels } = input;
+  const active = sentinels.filter((s) => s.state === "active");
+  const failure = active.find((s) => s.consecutiveFailures > 0);
+  let next: T4BotSentinel | undefined;
+  let lastProbe: T4BotSentinel | undefined;
+  for (const probe of sentinels) {
+    if (
+      probe.state === "active" &&
+      probe.kind !== "webhook" &&
+      probe.nextDueAt &&
+      (!next?.nextDueAt || Date.parse(probe.nextDueAt) < Date.parse(next.nextDueAt))
+    ) {
+      next = probe;
+    }
+    if (
+      probe.lastCheckedAt &&
+      probe !== failure &&
+      (!lastProbe?.lastCheckedAt ||
+        Date.parse(probe.lastCheckedAt) > Date.parse(lastProbe.lastCheckedAt))
+    ) {
+      lastProbe = probe;
+    }
+  }
+  const recentCheck =
+    checks[0] &&
+    (!lastProbe?.lastCheckedAt ||
+      Date.parse(checks[0].createdAt) >= Date.parse(lastProbe.lastCheckedAt))
+      ? checks[0]
+      : undefined;
+  const running = tasks.find((t) => t.status === "blocked" || t.status === "working");
+  const task =
+    running ??
+    tasks.reduce<(typeof tasks)[number] | undefined>(
+      (latest, t) =>
+        !latest || Date.parse(t.updatedAt) > Date.parse(latest.updatedAt) ? t : latest,
+      undefined,
+    );
+  const checkTime = recentCheck?.createdAt ?? lastProbe?.lastCheckedAt;
+  const rows: BotHomeRow[] = [];
+  if (task && (running || !checkTime || Date.parse(task.updatedAt) >= Date.parse(checkTime))) {
+    rows.push({
+      tab: "tasks",
+      label: botTaskStatusLabel(task.status, m),
+      detail: task.title,
+      timestamp: task.updatedAt,
+      attention: task.status === "blocked" || task.status === "failed",
+    });
+  } else if (recentCheck) {
+    rows.push({
+      tab: "checks",
+      label: m(msg("Last check")),
+      detail: recentCheck.summary,
+      timestamp: recentCheck.createdAt,
+    });
+  } else if (lastProbe) {
+    rows.push({
+      tab: "checks",
+      label: m(msg("Last check")),
+      detail: lastProbe.sentinelKey,
+      timestamp: lastProbe.lastCheckedAt,
+    });
+  } else {
+    rows.push({
+      tab: "instructions",
+      label: m(msg("Autonomy level")),
+      detail: formatBotAutonomyLabel(bot.autonomyLevel, m),
+    });
+  }
+
+  if (!bot.enabled) {
+    rows.push({ tab: "checks", label: m(msg("Checks")), detail: m(msg("Paused")) });
+  } else if (failure) {
+    rows.push({
+      tab: "checks",
+      label: m(msg("Check failed")),
+      detail: failure.sentinelKey,
+      timestamp: failure.lastCheckedAt,
+      attention: true,
+    });
+  } else if (next) {
+    rows.push({
+      tab: "checks",
+      label: next.kind === "alarm" ? m(msg("Next reminder")) : m(msg("Next check")),
+      detail: next.alarmReason || next.sentinelKey,
+      timestamp: next.nextDueAt,
+    });
+  } else {
+    rows.push({
+      tab: "checks",
+      label: m(msg("Checks")),
+      detail: active[0]?.sentinelKey ?? m(msg("No scheduled checks")),
+    });
+  }
+  if (input.compact) {
+    const focus =
+      rows.find((row) => row.attention) ??
+      (rows[0]?.tab === "instructions" && (!bot.enabled || next) ? rows[1] : rows[0]);
+    return focus ? [focus] : [];
+  }
+  return rows;
+}
+
+export type BotDutyStatus = "decision" | "working" | "armed" | "paused";
+
+export function botDutyStatus(bot: T4Bot, pending: number, working: boolean): BotDutyStatus {
+  if (pending > 0) return "decision";
+  if (!bot.enabled) return "paused";
+  return working ? "working" : "armed";
+}
+
+const dutyPriority = { decision: 0, working: 1, armed: 2, paused: 3 };
+
+export function compareBotDuty(a: BotDutyStatus, b: BotDutyStatus) {
+  return dutyPriority[a] - dutyPriority[b];
+}
+
+export function botStatusLabel(status: BotDutyStatus, m: M) {
+  switch (status) {
+    case "decision":
+      return m(msg("Needs decision"));
+    case "working":
+      return m(msg("Working"));
+    case "armed":
+      return m(msg("On duty"));
+    case "paused":
+      return m(msg("Paused"));
+  }
+}
+
+export function matchesBotSearch(
+  record: {
+    readonly bot: T4Bot;
+    readonly environmentId: EnvironmentId;
+    readonly environmentLabel: string;
+    readonly extraEnvironmentLabels: readonly string[];
+  },
+  query: string,
+  title: (environmentId: EnvironmentId, projectId: ProjectId) => string | null | undefined,
+) {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return true;
+  const { bot } = record;
+  return [
+    bot.name,
+    bot.roleSubtitle,
+    bot.slug && `@${bot.slug}`,
+    record.environmentLabel,
+    ...record.extraEnvironmentLabels,
+    ...bot.assignedProjectIds.map((id) => title(record.environmentId, id)),
+  ]
+    .join(" ")
+    .toLowerCase()
+    .includes(needle);
 }
 
 export interface ScopedBotInboxCard {

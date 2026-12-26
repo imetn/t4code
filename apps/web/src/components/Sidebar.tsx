@@ -288,9 +288,7 @@ import {
   SidebarEnvironmentFilter,
   useEnabledEnvironmentLabelById,
 } from "./sidebar/t4/SidebarEnvironmentFilter";
-import { SidebarBotRow } from "./sidebar/t4/SidebarBotRow";
-import { SidebarBotsRosterView } from "./sidebar/t4/SidebarBotsRosterView";
-import { useBotSheetStore } from "./t4/bots/botSheetStore";
+import { SidebarBotsRosterView, useSidebarBotItems } from "./sidebar/t4/SidebarBotsRosterView";
 import {
   canConfigureThreadBot,
   openBotDutySheetForThread,
@@ -1053,7 +1051,7 @@ function useSidebarLookups(excludedEnvironmentIds: ReadonlySet<EnvironmentId>) {
   const environmentLabelById = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
-  const projectByKey = new Map(
+  const projectByKey = new Map<string, (typeof projects)[number]>(
     projects.map((project) => [`${project.environmentId}:${project.id}`, project] as const),
   );
   const projectDisplayNameByKey = projectDisplayNamesByKey(
@@ -1366,9 +1364,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     excludedEnvironmentIds.size === 0
       ? allThreads
       : allThreads.filter((thread) => !excludedEnvironmentIds.has(thread.environmentId));
-  const sidebarBotsOnlyFilter = useBotSheetStore((state) => state.sidebarBotsOnlyFilter);
-  const openHireDialog = useBotSheetStore((state) => state.openHireDialog);
-  const { botsByThreadKey, allBots: allScopedBots } = useScopedBotsIndex();
+  const { botsByThreadKey, retryingHosts, allBots: allScopedBots } = useScopedBotsIndex();
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const baseListedThreads =
     promotingDraftThreadKeys.length === 0
@@ -1378,28 +1374,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ? asLaunchingThread(thread)
             : thread,
         );
-  // Specialists (Bots) stay permanently on duty and never drop into Settled; global or multi-repo
-  // Bots float in the top pinned area during hybrid session+Bot layout.
   const listedThreads =
     botsByThreadKey.size === 0
       ? baseListedThreads
-      : baseListedThreads.map((thread) => {
-          const botRecord = botsByThreadKey.get(threadShellKey(thread));
-          if (!botRecord || !botRecord.bot.enabled) return thread;
-          const floatsGlobally = botRecord.bot.assignedProjectIds.length !== 1;
-          return {
-            ...thread,
-            title: botRecord.bot.name,
-            settledAt: null,
-            snoozedUntil: null,
-            ...(floatsGlobally && thread.pinnedAt === null
-              ? { pinnedAt: botRecord.bot.createdAt }
-              : {}),
-            ...(botRecord.bot.assignedProjectIds.length === 1
-              ? { projectId: botRecord.bot.assignedProjectIds[0]! }
-              : {}),
-          };
-        });
+      : baseListedThreads.filter((thread) => !botsByThreadKey.has(threadShellKey(thread)));
   const routeRowThreadKey =
     routeThreadRef === null
       ? null
@@ -1737,6 +1715,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Ranked across environments as the palette ranks them, so one
   // environment's list does not sit above another's better matches; rows
   // lock in place once multi-environment responses settle or the user navigates.
+  const botItems = useSidebarBotItems({
+    allBots: allScopedBots,
+    threads: baseListedThreads,
+    scopedEnvironmentIds,
+    scopedProjectKeys,
+    excludedEnvironmentIds,
+    searchQuery: threadSearchQuery,
+    resolveProjectTitle: (envId, projId) =>
+      projectDisplayNameByKey.get(`${envId}:${projId}`) ??
+      projectByKey.get(`${envId}:${projId}`)?.title,
+    resolveCanonicalKey: (key) => projectByKey.get(key)?.repositoryIdentity?.canonicalKey,
+  });
   const searchCandidates = isSearchingThreads
     ? filterSearchableThreads(searchableThreads)
     : searchableThreads;
@@ -1971,6 +1961,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     navigateToThread(ref);
     if (match) openThreadFindOnQuery(scopedThreadKey(ref), findForMessageMatch(match, query));
   });
+  const activateBot = (ref: ScopedThreadRef) => {
+    if (isSearchingThreads) clearThreadSearch();
+    void navigateToThread(ref);
+  };
   const handleThreadSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Escape" && !showThreadList) {
@@ -1982,6 +1976,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     const count = searchResultKeys.length;
     if (count === 0) {
+      if (event.key === "Enter" && isSearchingThreads && botItems.length === 1) {
+        event.preventDefault();
+        const { record } = botItems[0]!;
+        activateBot(scopeThreadRef(record.environmentId, record.bot.threadId));
+        return;
+      }
       if (event.key === "Enter" && isSearchingThreads)
         useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
       return;
@@ -4020,14 +4020,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   onOpenAddProject={openAddProjectCommandPalette}
                 />
               }
-              onNewThread={(event) => {
-                if (sidebarBotsOnlyFilter) {
-                  openHireDialog(environmentScopeIds[0] ?? primaryEnvironmentId);
-                  return;
-                }
-                handleNewThreadClick(event);
-              }}
-              newThreadDisabled={!sidebarBotsOnlyFilter && projects.length === 0}
+              onNewThread={handleNewThreadClick}
+              newThreadDisabled={projects.length === 0}
               newThreadShortcutLabel={newThreadShortcutLabel}
               newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
               showNewThreadInProjectHint={!canReuseCurrentProject}
@@ -4045,8 +4039,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               environmentLabelById={filterEnvironmentLabelById}
               environmentMachineById={environmentMachineById}
               environmentScopeIds={environmentScopeIds}
-              threads={listedThreads}
+              threads={baseListedThreads}
               onScopeChange={setEnvironmentScopeIds}
+            />
+            <SidebarBotsRosterView
+              items={botItems}
+              retryingHosts={retryingHosts
+                .filter(
+                  ({ environmentId }) =>
+                    !excludedEnvironmentIds.has(environmentId) &&
+                    (!scopedEnvironmentIds || scopedEnvironmentIds.has(environmentId)),
+                )
+                .map(({ label }) => label)}
+              searching={isSearchingThreads}
+              routeRowThreadKey={routeRowThreadKey}
+              defaultHireEnvironmentId={environmentScopeIds[0] ?? primaryEnvironmentId}
+              onActivate={activateBot}
             />
             {scopedProjectGroups.length > 0 && !showEmptyState ? (
               <div className="mt-1 flex px-2">
@@ -4080,30 +4088,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         }
       >
         <SidebarGroup className="flex-1" role="presentation">
-          {sidebarBotsOnlyFilter ? (
-            <SidebarBotsRosterView
-              allBots={allScopedBots}
-              threadByKey={threadByKey}
-              routeRowThreadKey={routeRowThreadKey}
-              scopedEnvironmentIds={scopedEnvironmentIds}
-              scopedProjectKeys={scopedProjectKeys}
-              excludedEnvironmentIds={excludedEnvironmentIds}
-              searchQuery={threadSearchQuery}
-              defaultHireEnvironmentId={environmentScopeIds[0] ?? primaryEnvironmentId}
-              environmentMachineById={environmentMachineById}
-              providerEntriesByEnvironment={providerEntriesByEnvironment}
-              resolveProjectTitle={(envId, projId) =>
-                projectDisplayNameByKey.get(`${envId}:${projId}`) ??
-                projectByKey.get(`${envId}:${projId}`)?.title
-              }
-              resolveProjectHint={(envId, projId) => {
-                const proj = projectByKey.get(`${envId}:${projId}`);
-                return proj?.repositoryIdentity?.canonicalKey ?? proj?.title ?? null;
-              }}
-              onActivate={(ref) => navigateToThread(ref)}
-              onContextMenu={handleThreadContextMenu}
-            />
-          ) : showRecentSearches ? (
+          {showRecentSearches ? (
             <>
               <SidebarRecentSearches
                 queries={recentSearches}
@@ -4167,7 +4152,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   onFileDropThreads={handleFileDrop}
                 />
               </DndContext>
-            ) : (
+            ) : botItems.length && !threadSearch.failed ? null : (
               <p
                 role="status"
                 className="px-2 py-6 text-center text-xs text-sidebar-muted-foreground"
@@ -4181,7 +4166,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             )
           ) : null}
           {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
-          {!sidebarBotsOnlyFilter && showEmptyState ? (
+          {showEmptyState ? (
             <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
               {projects.length === 0 ? (
                 <>
@@ -4234,7 +4219,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               )}
             </div>
           ) : null}
-          {!sidebarBotsOnlyFilter && showThreadList ? (
+          {showThreadList ? (
             <DndContext
               sensors={dndSensors}
               autoScroll={isContextDrag ? false : SIDEBAR_AUTO_SCROLL}
@@ -4291,40 +4276,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
                       );
-                      const botRecord = botsByThreadKey.get(threadKey);
-                      if (botRecord && botRecord.bot.enabled) {
-                        const primaryProjId =
-                          botRecord.bot.assignedProjectIds[0] ?? botRecord.bot.projectId;
-                        const botProj = projectByKey.get(
-                          `${thread.environmentId}:${primaryProjId}`,
-                        );
-                        return (
-                          <SidebarBotRow
-                            key={threadKey}
-                            record={botRecord}
-                            thread={thread}
-                            isActive={routeRowThreadKey === threadKey}
-                            showEnvironmentLabel
-                            environmentMachine={
-                              environmentMachineById.get(thread.environmentId) ?? "server"
-                            }
-                            providerEntryByInstanceId={
-                              providerEntriesByEnvironment.get(thread.environmentId) ??
-                              EMPTY_PROVIDER_ENTRIES
-                            }
-                            resolveProjectTitle={(envId, projId) =>
-                              projectDisplayNameByKey.get(`${envId}:${projId}`) ??
-                              projectByKey.get(`${envId}:${projId}`)?.title
-                            }
-                            projectHint={
-                              botProj?.repositoryIdentity?.canonicalKey ?? botProj?.title ?? null
-                            }
-                            navigationParent={folderRow}
-                            onActivate={(ref) => navigateToThread(ref)}
-                            onContextMenu={handleThreadContextMenu}
-                          />
-                        );
-                      }
                       const isCard =
                         section === "active" || section === "pinned" || section === "working";
                       const outline = outlines.get(threadKey);

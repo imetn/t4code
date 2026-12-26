@@ -1,3 +1,11 @@
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
+import { mSource } from "gt-i18n";
+import { scopeRequiredError } from "../rpc/client.ts";
+import * as Schema from "effect/Schema";
+import * as DateTime from "effect/DateTime";
 import { AuthOrchestrationOperateScope, AuthTerminalOperateScope } from "@t3tools/contracts/auth";
 import { clientRpcRequiredScopes } from "@t3tools/contracts/clientRpcPermissions";
 import {
@@ -6,8 +14,11 @@ import {
   ProjectId,
   RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import {
+  T4BotEvent,
+  T4BotUpsertResult,
   T4BotInboxId,
   T4BotQuietCheckId,
   T4BotSentinelId,
@@ -16,11 +27,27 @@ import {
   type T4BotSentinel,
 } from "@t3tools/contracts/t4/bot";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@effect/vitest";
 
 import {
   aggregateProactiveBotsAcrossEnvironments,
   applyBotEventForEnvironment,
+  botActivityResult,
+  botActivityTarget,
+  botActivityState,
+  indexBotActivity,
+  matchesBotSearch,
+  botDutyStatus,
+  observeBotRegistry,
+  botWorkSummary,
+  botFollowUpDraft,
+  latestBotReceipt,
+  botReceiptDetail,
+  botDeadline,
+  botHomeRows,
+  botHireRetryThread,
+  botSummarySpans,
+  compareBotDuty,
   botContextRelevanceRank,
   botMatchesScopedProjectFilter,
   collectBotDispatchedTasks,
@@ -39,6 +66,10 @@ import {
   recommendBotPlaybookId,
   T4_BOT_PLAYBOOKS,
 } from "./proactiveBotPlaybooks.ts";
+
+const decodeUpsert = Schema.decodeUnknownSync(T4BotUpsertResult);
+const decodeEvent = Schema.decodeUnknownSync(T4BotEvent);
+const isUpsert = Schema.is(T4BotUpsertResult);
 
 const makeBot = (
   threadId: string,
@@ -129,6 +160,307 @@ const makeInbox = (
 });
 
 describe("proactiveBots client-runtime aggregation", () => {
+  it.effect(
+    "retains the previous Bot list on a transient read error, replaces it after recovery and stops on denied access",
+    () =>
+      Effect.gen(function* () {
+        let reads = 0;
+        const snapshot = (name: string): T4BotEvent => ({
+          type: "snapshot",
+          snapshot: { bots: [makeBot("bot", name)], inbox: [], sentinels: [] },
+        });
+        const source = Stream.suspend(() =>
+          ++reads === 1
+            ? Stream.concat(Stream.succeed(snapshot("First")), Stream.fail("busy"))
+            : Stream.succeed(snapshot("Fresh")),
+        );
+        const fiber = yield* observeBotRegistry(source).pipe(Stream.runCollect, Effect.forkChild);
+        yield* TestClock.adjust("15 seconds");
+        const states = yield* Fiber.join(fiber);
+        expect(
+          states.map((state) => [
+            state.botsByThreadId.get(ThreadId.make("bot"))?.name,
+            !!state.retrying,
+          ]),
+        ).toEqual([
+          ["First", false],
+          ["First", true],
+          ["Fresh", false],
+        ]);
+        expect(reads).toBe(2);
+        const denied = scopeRequiredError(AuthOrchestrationOperateScope);
+        const failure = yield* observeBotRegistry(Stream.fail(denied)).pipe(
+          Stream.runCollect,
+          Effect.flip,
+        );
+        expect(failure).toBe(denied);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it("keeps deferred decisions out of badge counts until restored and keeps answered receipts", () => {
+    const bot = makeBot("bot", "Review");
+    const postponed = makeInbox("later", "bot", { snoozedUntil: "2026-12-22T09:00:00.000Z" });
+    const answered = makeInbox("done", "bot", {
+      resolutionStatus: "answered",
+      resumeStatus: "dispatched",
+      resumedRunStatus: "completed",
+    });
+    const snapshot = { bots: [bot], inbox: [postponed, answered], sentinels: [] };
+    const state = applyBotEventForEnvironment(EMPTY_PROACTIVE_BOTS_STATE, {
+      type: "snapshot",
+      snapshot,
+    });
+    expect(state.openInbox).toHaveLength(0);
+    expect(state.receipts).toHaveLength(2);
+    const next = applyBotEventForEnvironment(state, {
+      type: "snapshot",
+      snapshot: { ...snapshot, inbox: [{ ...postponed, snoozedUntil: null }, answered] },
+    });
+    expect(next.openInbox.map((item) => item.id)).toEqual(["later"]);
+    expect(latestBotReceipt(next, bot.threadId)).toEqual(answered);
+    expect(botReceiptDetail(answered, mSource, "en")).toContain("Completed");
+    expect(next.receipts.map((item) => item.id)).toEqual(["done"]);
+    const now = DateTime.makeUnsafe("2026-12-31T22:30:00.000Z");
+    expect(botDeadline("hour", now)).toBe("2026-12-31T23:30:00.000Z");
+    const morning = DateTime.setZone(
+      DateTime.makeUnsafe(botDeadline("morning", now)),
+      DateTime.zoneMakeLocal(),
+    );
+    expect(DateTime.toParts(morning)).toMatchObject({ hour: 9, minute: 0 });
+  });
+
+  it("retries activation only for the same draft on the same host and project", () => {
+    const target = {
+      environmentId: EnvironmentId.make("a"),
+      projectId: ProjectId.make("project"),
+      title: "Maintainer",
+    };
+    const pending = { ...target, threadId: ThreadId.make("pending") };
+    expect(botHireRetryThread(null, target)).toBeNull();
+    expect(botHireRetryThread(pending, target)).toBe(pending.threadId);
+    expect(
+      botHireRetryThread(pending, { ...target, environmentId: EnvironmentId.make("b") }),
+    ).toBeNull();
+    expect(
+      botHireRetryThread(pending, { ...target, projectId: ProjectId.make("other") }),
+    ).toBeNull();
+    expect(botHireRetryThread(pending, { ...target, title: "Reviewer" })).toBeNull();
+  });
+
+  it("retains older hosts' bots without handles in both creation replies and mixed subscriptions", () => {
+    const old = makeBot("old", "Maintainer");
+    const legacy = Object.fromEntries(Object.entries(old).filter(([key]) => key !== "slug"));
+    const current = makeBot("new", "Reviewer");
+    const result = decodeUpsert({ bot: legacy });
+    expect(result.bot.slug).toBeUndefined();
+    const event = decodeEvent({
+      type: "snapshot",
+      snapshot: { bots: [legacy, current], sentinels: [], inbox: [] },
+    });
+    const state = applyBotEventForEnvironment(EMPTY_PROACTIVE_BOTS_STATE, event);
+    expect(state.botsByThreadId.get(old.threadId)?.name).toBe(old.name);
+    expect(state.botsByThreadId.get(current.threadId)?.slug).toBe(current.slug);
+    expect(isUpsert({ bot: { ...legacy, slug: "invalid handle" } })).toBe(false);
+  });
+
+  it("keeps a decision summary inline and preserves literal commands", () => {
+    expect(botSummarySpans("**Passed** `test_name`")).toEqual([
+      { text: "Passed", marks: ["bold"], start: 0 },
+      { text: " ", marks: [], start: 6 },
+      { text: "test_name", marks: ["code"], start: 7 },
+    ]);
+  });
+
+  it("shows live work before newer quiet checks and selects only the next enabled timer", () => {
+    const bot = makeBot("assistant", "Assistant");
+    const model = {
+      bot,
+      tasks: [{ title: "Review changes", status: "working", updatedAt: bot.createdAt }] as const,
+      checks: [{ summary: "Build passed", createdAt: "2026-12-21T08:11:00.000Z" }],
+      sentinels: [
+        makeSentinel("paused", bot.threadId, { state: "paused", nextDueAt: bot.createdAt }),
+        makeSentinel("webhook", bot.threadId, { kind: "webhook", nextDueAt: bot.createdAt }),
+        makeSentinel("later", bot.threadId),
+        makeSentinel("earlier", bot.threadId, {
+          kind: "alarm",
+          alarmReason: "Follow up",
+          nextDueAt: "2026-12-21T08:12:00.000Z",
+        }),
+      ],
+    };
+    expect(botHomeRows(model)).toMatchObject([
+      { tab: "tasks", detail: "Review changes" },
+      { tab: "checks", detail: "Follow up", timestamp: "2026-12-21T08:12:00.000Z" },
+    ]);
+    expect(botHomeRows({ ...model, tasks: [], compact: true })).toMatchObject([
+      { detail: "Build passed" },
+    ]);
+    expect(botHomeRows({ ...model, bot: { ...bot, enabled: false } })[1]).not.toHaveProperty(
+      "timestamp",
+    );
+    expect(
+      botHomeRows({
+        ...model,
+        compact: true,
+        sentinels: [makeSentinel("retry", bot.threadId, { consecutiveFailures: 2 })],
+      }),
+    ).toMatchObject([{ tab: "checks", attention: true }]);
+    expect(
+      botHomeRows({ bot, checks: [], tasks: [], sentinels: [] }).map((row) => row.tab),
+    ).toEqual(["instructions", "checks"]);
+  });
+
+  it("keeps decisions above working Bots and searches duplicate names by handle, host and scope", () => {
+    const a = {
+      bot: makeBot("docs", "Reviewer", false),
+      environmentId: EnvironmentId.make("work"),
+      environmentLabel: "Work",
+      extraEnvironmentLabels: ["Tablet"],
+    };
+    const b = { ...a, bot: makeBot("build", "Reviewer") };
+    expect(matchesBotSearch(a, " @DOCS ", () => "Notes")).toBe(true);
+    expect(matchesBotSearch(b, "@docs", () => "Notes")).toBe(false);
+    expect(matchesBotSearch(a, "tablet", () => "Notes")).toBe(true);
+    expect(matchesBotSearch(a, "notes", () => "Notes")).toBe(true);
+    expect(
+      [
+        botDutyStatus(a.bot, 0, false),
+        botDutyStatus(b.bot, 0, true),
+        botDutyStatus(a.bot, 1, false),
+        botDutyStatus(b.bot, 0, false),
+      ].sort(compareBotDuty),
+    ).toEqual(["decision", "working", "armed", "paused"]);
+  });
+
+  it("keeps grouped Bot calls by the following message on both clients, with unfinished groups at the tail", () => {
+    const id = TurnItemId.make("invoke");
+    const threadId = ThreadId.make("requester");
+    const row = {
+      position: 1,
+      visibility: "local",
+      sourceThreadId: threadId,
+      sourceItemId: id,
+      item: {
+        id,
+        threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "completed",
+        title: null,
+        type: "dynamic_tool",
+        toolName: "mcp__t3_code__t4_bot_ask",
+        input: {},
+        startedAt: null,
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe(0),
+      },
+    } as const;
+    const activity = { projectedItem: row };
+    const expired = {
+      projectedItem: { ...row, item: { ...row.item, outputExpired: true as const } },
+    };
+    for (const index of [
+      indexBotActivity([
+        { kind: "work", id: "a", entry: activity },
+        { kind: "message", id: "answer" },
+        { kind: "work", id: "b", entry: expired },
+      ]),
+      indexBotActivity([
+        { type: "activity-group", id: "group", activities: [activity, expired] },
+        { type: "message", id: "answer" },
+      ]),
+    ]) {
+      expect(index.before.get("answer")).toEqual([row]);
+      expect(index.tail).toEqual([]);
+    }
+    expect(indexBotActivity([{ kind: "work", id: "last", entry: activity }]).tail).toEqual([row]);
+  });
+
+  it("only offers run-scoped stop for a verified isolated task on the right machine", () => {
+    const environmentId = EnvironmentId.make("env");
+    const botThreadId = ThreadId.make("bot");
+    const id = ThreadId.make("child");
+    const runId = RunId.make("run");
+    const identity = {
+      environmentId,
+      environmentLabel: "Studio",
+      botName: "Reviewer",
+      botSlug: "reviewer",
+      botThreadId,
+    };
+    const data = {
+      ...identity,
+      targetThreadId: id,
+      targetMessageId: MessageId.make("message"),
+      targetRunId: runId,
+      deliveryMode: "isolated_task",
+      runDelivery: "started",
+      link: "",
+      status: "running",
+      next: "wait",
+    } as const;
+    const toolName = "mcp__t3_code__t4_bot_ask";
+    expect(
+      botActivityResult({ toolName, output: [{ type: "text", text: JSON.stringify(data) }] }),
+    ).toEqual(data);
+    expect(
+      botActivityResult({ toolName, output: { isError: true, structuredContent: data } }),
+    ).toBeNull();
+    expect(botActivityResult({ toolName, output: { ...data, targetRunId: undefined } })).toBeNull();
+    expect(botActivityResult({ toolName: "unrelated", output: data })).toBeNull();
+    const now = "2026-12-22T01:00:00.000Z";
+    const shell = {
+      id,
+      environmentId,
+      archivedAt: null,
+      tags: ["t4:bot-task"],
+      lineage: {
+        rootThreadId: botThreadId,
+        parentThreadId: botThreadId,
+        relationshipToParent: "subagent",
+      },
+      latestRun: {
+        runId,
+        status: "running",
+        requestedAt: now,
+        startedAt: now,
+        completedAt: null,
+        assistantMessageId: null,
+      },
+    } as const;
+    expect(botActivityState(data, shell).stop).toEqual({ threadId: id, runId });
+    expect(botActivityState({ ...data, deliveryMode: "bot_thread" }, shell).stop).toBeNull();
+    for (const other of [
+      null,
+      { ...shell, environmentId: EnvironmentId.make("other") },
+      { ...shell, tags: [] },
+      { ...shell, latestRun: { ...shell.latestRun, runId: RunId.make("new") } },
+      { ...shell, latestRun: { ...shell.latestRun, status: "completed" as const } },
+      { ...shell, lineage: { ...shell.lineage, parentThreadId: id } },
+    ]) {
+      expect(botActivityState(data, other).stop).toBeNull();
+    }
+    const consult = {
+      ...identity,
+      consultThreadId: id,
+      runId,
+      status: "completed",
+      charterRev: 1,
+      pinboardRev: 2,
+      reply: "Looks good",
+    } as const;
+    expect(
+      botActivityResult({ toolName: "t4_bot_consult", output: { structuredContent: consult } }),
+    ).toEqual(consult);
+    expect(botActivityTarget(consult)).toEqual({ environmentId, threadId: id });
+    expect(botActivityState(consult, shell)).toMatchObject({ stop: null, detail: consult.reply });
+  });
+
   it("prioritizes undelivered and critical cards across multiple environments and summarizes sentinel heartbeats", () => {
     const homeState = applyBotEventForEnvironment(EMPTY_PROACTIVE_BOTS_STATE, {
       type: "snapshot",
@@ -425,6 +757,17 @@ describe("proactiveBots client-runtime aggregation", () => {
       resolveEnvironmentLabel: (id) => (id === envUs4 ? "US4" : "Work"),
     });
 
+    const summary = botWorkSummary(
+      { bot: makeBot("bot", "Review"), sentinels: [], urgentInbox: [] },
+      tasks,
+      mSource,
+    );
+    expect(summary.alert).toBe(tasks[0]!.title);
+    expect(summary.workload).toBe("Tasks 2 / " + tasks[1]!.title);
+    const failed = { ...tasks[0]!, status: "failed" as const };
+    const draft = botFollowUpDraft(failed, "Existing text", mSource);
+    expect(draft).toContain("Existing text\n\n" + failed.title);
+    expect(botFollowUpDraft(failed, draft, mSource)).toBe(draft);
     expect(tasks.map((t) => [t.title, t.kind, t.status, t.targetEnvironmentLabel])).toEqual([
       ["Cut macOS & iOS release", "peer_dispatch", "blocked", "Work"],
       ["Verify US4 TRY inventory cache", "remote_delegate", "working", "US4"],
@@ -433,6 +776,13 @@ describe("proactiveBots client-runtime aggregation", () => {
   });
 
   it("folds >50 projected quiet wake runs with inline seam counts, rejects non-wake/steered/failed runs, and enforces terminal:operate on sentinel gateCommand", () => {
+    expect(clientRpcRequiredScopes(WS_METHODS.botsTestCheck, {})).toEqual([
+      AuthOrchestrationOperateScope,
+      AuthTerminalOperateScope,
+    ]);
+    expect(clientRpcRequiredScopes(WS_METHODS.botsSchedule, {})).toEqual([
+      AuthOrchestrationOperateScope,
+    ]);
     expect(
       clientRpcRequiredScopes(WS_METHODS.botsUpsertSentinel, {
         botThreadId: "thread-1",

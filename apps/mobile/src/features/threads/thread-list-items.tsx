@@ -49,7 +49,7 @@ import {
   useHasThreadComposerDraft,
 } from "../../state/use-composer-drafts";
 import {
-  pendingBotDutyThreadKeyAtom,
+  pendingBotDutyAtom,
   useEnvironmentSupportsProactiveBots,
   useThreadBot,
 } from "../../state/proactiveBots";
@@ -2184,7 +2184,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         return;
       }
       if (nativeEvent.event === "bot-duty") {
-        appAtomRegistry.set(pendingBotDutyThreadKeyAtom, rowIdentity);
+        appAtomRegistry.set(pendingBotDutyAtom, { threadKey: rowIdentity });
         onSelectThread(thread);
         return;
       }

@@ -59,6 +59,8 @@ function readResult(value: unknown, depth = 0): ToolResult {
   return { data: record, failed };
 }
 
+export { readResult as readT3ToolResult };
+
 function readInput(value: unknown): Record<string, unknown> | undefined {
   const input = readResult(value).data;
   // Historical Cursor items retain the MCP args envelope.

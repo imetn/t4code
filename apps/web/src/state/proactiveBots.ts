@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { presentConnectionState } from "@t3tools/client-runtime/connection";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   aggregateProactiveBotsAcrossEnvironments,
@@ -13,6 +14,7 @@ import {
   type AggregatedProactiveBotsSummary,
   type EnvironmentProactiveBotsState,
   type UnifiedBotDispatchedTask,
+  type BotDutyTab,
 } from "@t3tools/client-runtime/t4/proactive-bots";
 import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import { classifyIdentitiesRealm } from "@t3tools/contracts/t4/realm";
@@ -67,12 +69,16 @@ export function canConfigureThreadBot(thread: EnvironmentThreadShell): boolean {
   );
 }
 
-export function openBotDutySheetForThread(thread: EnvironmentThreadShell): void {
+export function openBotDutySheetForThread(
+  thread: EnvironmentThreadShell,
+  initialTab?: BotDutyTab,
+): void {
   const project = readProjects().find(
     (candidate) =>
       candidate.environmentId === thread.environmentId && candidate.id === thread.projectId,
   );
   useBotSheetStore.getState().openDutySheet({
+    initialTab,
     environmentId: thread.environmentId,
     threadId: thread.id,
     projectId: thread.projectId,
@@ -81,7 +87,7 @@ export function openBotDutySheetForThread(thread: EnvironmentThreadShell): void 
   });
 }
 
-const environmentProactiveBotsAtom = Atom.family((environmentId: EnvironmentId) =>
+export const environmentProactiveBotsAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get): EnvironmentProactiveBotsState => {
     if (!get(environmentSupportsProactiveBotsAtom(environmentId))) {
       return EMPTY_PROACTIVE_BOTS_STATE;
@@ -90,7 +96,12 @@ const environmentProactiveBotsAtom = Atom.family((environmentId: EnvironmentId) 
       get(environmentCatalog.stateAtom(environmentId)),
       () => null,
     );
-    if (connection?.phase !== "connected") return EMPTY_PROACTIVE_BOTS_STATE;
+    const display = connection && presentConnectionState(connection);
+    if (
+      display?.phase !== "connected" &&
+      (display?.phase !== "reconnecting" || display.awaitingApproval)
+    )
+      return EMPTY_PROACTIVE_BOTS_STATE;
     if (
       !sessionHasScope(
         get(environmentSession.sessionStateAtom(environmentId)),
@@ -253,6 +264,7 @@ export interface ScopedBotRecord {
 }
 
 export interface ScopedBotsIndex {
+  readonly retryingHosts: readonly { environmentId: EnvironmentId; label: string }[];
   readonly botsByThreadKey: ReadonlyMap<string, ScopedBotRecord>;
   readonly allBots: ReadonlyArray<ScopedBotRecord>;
   readonly actionableCount: number;
@@ -358,6 +370,15 @@ export function useScopedBotsIndex(): ScopedBotsIndex {
   });
 
   return {
+    retryingHosts: activeEnvironments
+      .filter(
+        (env, i) =>
+          states[i]?.state.retrying ||
+          (env.connection.phase === "reconnecting" &&
+            !env.connection.awaitingApproval &&
+            env.serverConfig?.environment.capabilities.proactiveBots !== false),
+      )
+      .map(({ environmentId, label }) => ({ environmentId, label })),
     botsByThreadKey,
     allBots,
     actionableCount,

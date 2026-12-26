@@ -61,6 +61,7 @@ it.effect("migrates thread tasks after existing T4 data and prunes all four tabl
       "009_BotSlugs",
       "010_BotInboxResumeThread",
       "011_BotInboxTaskOwnership",
+      "012_BotDutyTimers",
     ]);
     const roundColumns = yield* sql<{ name: string }>`PRAGMA table_info(t4_thread_task_rounds)`;
     expect(roundColumns.map((col) => col.name)).toContain("output_schema_json");

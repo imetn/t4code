@@ -42,6 +42,9 @@ import {
   T4BotInboxAckDeliveryResult,
   T4BotInboxRespondInput,
   T4BotInboxRespondResult,
+  T4BotScheduleInput,
+  T4BotTestCheckInput,
+  T4BotTestCheckResult,
   T4BotSentinelRemoveInput,
   T4BotSentinelRemoveResult,
   T4BotSentinelUpsertInput,
@@ -130,6 +133,8 @@ export const T4_WS_METHODS = {
   botsUpsert: "t4.bots.upsert",
   botsDemote: "t4.bots.demote",
   botsUndoPinboard: "t4.bots.undoPinboard",
+  botsSchedule: "t4.bots.schedule",
+  botsTestCheck: "t4.bots.testCheck",
   botsUpsertSentinel: "t4.bots.upsertSentinel",
   botsRemoveSentinel: "t4.bots.removeSentinel",
   botsRespondInbox: "t4.bots.respondInbox",
@@ -309,6 +314,16 @@ export const T4WsRpcs = [
   Rpc.make(M.botsUndoPinboard, {
     payload: T4BotUndoPinboardInput,
     success: T4BotUndoPinboardResult,
+    error: BotRpcError,
+  }),
+  Rpc.make(M.botsSchedule, {
+    payload: T4BotScheduleInput,
+    success: Schema.Void,
+    error: BotRpcError,
+  }),
+  Rpc.make(M.botsTestCheck, {
+    payload: T4BotTestCheckInput,
+    success: T4BotTestCheckResult,
     error: BotRpcError,
   }),
   Rpc.make(M.botsUpsertSentinel, {

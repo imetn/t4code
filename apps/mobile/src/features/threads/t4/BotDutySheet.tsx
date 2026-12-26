@@ -1,3 +1,12 @@
+import { DutyTimes, CheckTrial, DecisionHistory } from "./BotOperations";
+import { botTime } from "@t3tools/client-runtime/t4/proactive-bots";
+import { useLocale } from "gt-react-native";
+import { useOpenLinkedThread } from "../useOpenLinkedThread";
+import type { BotDutyTab } from "@t3tools/client-runtime/t4/proactive-bots";
+import { SelectableMarkdownText } from "../../../native/SelectableMarkdownText";
+import { resolveMarkdownLinkPresentation } from "../../../lib/markdownLinks";
+import { tryOpenWebLink } from "../../../lib/openExternalUrl";
+import { useMarkdownPreviewStyles } from "../../files/FileMarkdownPreview";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -57,9 +66,12 @@ import {
   useThreadBotSentinels,
 } from "../../../state/proactiveBots";
 import { useAtomCommand } from "../../../state/use-atom-command";
+import { MobileBotHistory } from "./BotInboxCard";
+import { MobileBotAvatar } from "../../bots/MobileBotAvatar";
 import { MobileBotAvatarPicker } from "../../bots/MobileBotAvatarPicker";
 
 export function BotDutySheet(props: {
+  readonly initialTab?: BotDutyTab | undefined;
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId | null;
   readonly projectHint?: string | null;
@@ -71,6 +83,11 @@ export function BotDutySheet(props: {
   const gt = useGT();
   const m = useMessages();
   const bot = useThreadBot(props.environmentId, props.threadId);
+  const styles = useMarkdownPreviewStyles();
+  const openLink = (href: string) => {
+    const link = resolveMarkdownLinkPresentation(href);
+    if (link.href) void tryOpenWebLink(link.href, "markdown-link");
+  };
   const sentinels = useThreadBotSentinels(props.environmentId, props.threadId);
   const allProjects = useProjects();
   const { environments } = useMobileScopedBotsIndex();
@@ -108,8 +125,8 @@ export function BotDutySheet(props: {
   const [draftProjectIds, setDraftProjectIds] = useState<ReadonlyArray<ProjectId> | null>(null);
   const [draftPeerEnvIds, setDraftPeerEnvIds] = useState<ReadonlyArray<EnvironmentId> | null>(null);
   const [draftAutonomy, setDraftAutonomy] = useState<T4BotAutonomyLevel | null>(null);
-  const [draftCharter, setDraftCharter] = useState<string | null>(null);
-  const [draftPinboard, setDraftPinboard] = useState<string | null>(null);
+  const [draftCharter, setDraftCharter] = useState<{ text: string; rev: number } | null>(null);
+  const [draftPinboard, setDraftPinboard] = useState<{ text: string; rev: number } | null>(null);
   const [draftMaxWakes, setDraftMaxWakes] = useState<string | null>(null);
   const [selectedPlaybookId, setSelectedPlaybookId] = useState<T4BotPlaybookId | null>(null);
   const [revisionConflictMessage, setRevisionConflictMessage] = useState<string | null>(null);
@@ -121,6 +138,10 @@ export function BotDutySheet(props: {
       ? null
       : (T4_BOT_PLAYBOOKS.find((item) => item.id === selectedPlaybookId) ?? null);
 
+  const editCharter = (text: string) =>
+    setDraftCharter({ text, rev: draftCharter?.rev ?? bot?.charterRev ?? 0 });
+  const editPinboard = (text: string) =>
+    setDraftPinboard({ text, rev: draftPinboard?.rev ?? bot?.pinboardRev ?? 0 });
   const applyPlaybook = (playbook: T4BotPlaybookPreset) => {
     setSelectedPlaybookId(playbook.id);
     const localizedName = formatBotPlaybookDefaultName(playbook.id, m);
@@ -139,8 +160,8 @@ export function BotDutySheet(props: {
     );
     setDraftAutonomy(playbook.autonomyLevel);
     setDraftMaxWakes(String(playbook.maxWakesPerHour));
-    setDraftCharter(playbook.charterMd);
-    setDraftPinboard(playbook.pinboardMd);
+    editCharter(playbook.charterMd);
+    editPinboard(playbook.pinboardMd);
   };
 
   const [addingProbe, setAddingProbe] = useState(false);
@@ -148,8 +169,9 @@ export function BotDutySheet(props: {
   const [probeCommand, setProbeCommand] = useState("");
   const [probeIntervalSec, setProbeIntervalSec] = useState("900");
   const [probeTrust, setProbeTrust] = useState<T4BotTrustLevel>("trusted");
-  const [activeTab, setActiveTab] = useState<"instructions" | "checks" | "settings">(
-    bot === null ? "settings" : "instructions",
+  const [editing, setEditing] = useState(bot === null);
+  const [activeTab, setActiveTab] = useState<BotDutyTab>(
+    bot === null ? "settings" : (props.initialTab ?? "instructions"),
   );
 
   const name = draftName ?? bot?.name ?? (props.threadTitle || "Proactive Bot");
@@ -169,8 +191,8 @@ export function BotDutySheet(props: {
   });
   const peerEnvironmentIds = locksCompany ? [] : (draftPeerEnvIds ?? bot?.peerEnvironmentIds ?? []);
   const autonomyLevel = draftAutonomy ?? bot?.autonomyLevel ?? "bounded";
-  const charterMd = draftCharter ?? bot?.charterMd ?? "";
-  const pinboardMd = draftPinboard ?? bot?.pinboardMd ?? "";
+  const charterMd = draftCharter?.text ?? bot?.charterMd ?? "";
+  const pinboardMd = draftPinboard?.text ?? bot?.pinboardMd ?? "";
   const maxWakesStr =
     draftMaxWakes ?? String(bot?.maxWakesPerHour ?? T4_BOT_DEFAULT_MAX_WAKES_PER_HOUR);
 
@@ -179,7 +201,40 @@ export function BotDutySheet(props: {
   const overBudget =
     charterBytes > T4_BOT_CHARTER_MAX_BYTES || pinboardBytes > T4_BOT_PINBOARD_MAX_BYTES;
 
-  const handleSave = async (overrideEnabled?: boolean) => {
+  const hasEdits =
+    bot === null ||
+    draftAvatar !== undefined ||
+    [
+      draftName,
+      draftSlug,
+      draftRoleSubtitle,
+      draftAvatarText,
+      draftAvatarColor,
+      draftProjectIds,
+      draftPeerEnvIds,
+      draftAutonomy,
+      draftCharter,
+      draftPinboard,
+      draftMaxWakes,
+    ].some((value) => value !== null);
+  const toggleDuty = useAtomCommand(proactiveBotsEnvironment.upsert);
+  const [choosingTime, setChoosingTime] = useState(false);
+  const locale = useLocale();
+  const openReceipt = useOpenLinkedThread();
+  const handleToggle = async () => {
+    if (!bot || busy || !props.canOperate) return;
+    setBusy(true);
+    await toggleDuty({
+      environmentId: props.environmentId,
+      input: {
+        threadId: props.threadId,
+        enabled: !bot.enabled,
+        expectedCharterRev: bot.charterRev,
+      },
+    });
+    setBusy(false);
+  };
+  const handleSave = async () => {
     const parsedMaxWakes = Math.max(
       1,
       Math.min(60, Number.parseInt(maxWakesStr, 10) || T4_BOT_DEFAULT_MAX_WAKES_PER_HOUR),
@@ -212,13 +267,16 @@ export function BotDutySheet(props: {
           : bot === null
             ? { avatar: pickDefaultBotWinkfoldAvatar(props.threadId) }
             : {}),
-        enabled: overrideEnabled ?? bot?.enabled ?? true,
+        enabled: bot?.enabled ?? true,
         autonomyLevel,
         charterMd,
         pinboardMd,
         maxWakesPerHour: parsedMaxWakes,
         ...(bot
-          ? { expectedCharterRev: bot.charterRev, expectedPinboardRev: bot.pinboardRev }
+          ? {
+              expectedCharterRev: draftCharter?.rev ?? bot.charterRev,
+              expectedPinboardRev: draftPinboard?.rev ?? bot.pinboardRev,
+            }
           : {}),
       },
     });
@@ -279,6 +337,7 @@ export function BotDutySheet(props: {
     setDraftCharter(null);
     setDraftPinboard(null);
     setDraftMaxWakes(null);
+    setEditing(false);
     setSelectedPlaybookId(null);
     if (avatarUnsupportedByServer) {
       Dialog.alert(
@@ -408,17 +467,71 @@ export function BotDutySheet(props: {
           gap: 16,
         }}
       >
+        {bot ? (
+          <View className="flex-row items-center gap-3">
+            <MobileBotAvatar
+              name={name}
+              seed={bot.threadId}
+              avatar={avatar}
+              avatarText={avatarText}
+              avatarColor={avatarColor}
+              statusTone={bot.enabled ? "armed" : "paused"}
+              size="md"
+            />
+            <View className="flex-1 gap-0.5">
+              <Text className="font-t3-semibold text-base text-foreground" numberOfLines={1}>
+                {name}
+              </Text>
+              {bot.slug ? (
+                <Text
+                  selectable
+                  numberOfLines={1}
+                  className="font-t3-mono text-xs text-foreground-muted"
+                >
+                  @{bot.slug}
+                </Text>
+              ) : null}
+            </View>
+            {props.canOperate ? (
+              <Button
+                label={bot.enabled ? gt`Pause` : gt`Resume`}
+                tone="secondary"
+                size="compact"
+                disabled={busy}
+                onPress={() =>
+                  bot.enabled && bot.pausedUntil !== undefined
+                    ? setChoosingTime(!choosingTime)
+                    : void handleToggle()
+                }
+              />
+            ) : null}
+          </View>
+        ) : null}
+        {bot?.enabled && props.canOperate && choosingTime ? (
+          <DutyTimes
+            environmentId={props.environmentId}
+            threadId={props.threadId}
+            onDone={() => setChoosingTime(false)}
+            onPause={() => void handleToggle()}
+          />
+        ) : null}
+        {bot?.pausedUntil ? (
+          <Text className="text-xs text-foreground-muted">
+            {gt`Resumes`} {botTime(bot.pausedUntil, locale)}
+          </Text>
+        ) : null}
         <SegmentedControl
           variant="card"
           size="compact"
           selected={activeTab}
           onSelect={setActiveTab}
           options={[
-            { value: "instructions", label: gt`Instructions` },
             {
-              value: "checks",
-              label: sentinels.length > 0 ? `${gt`Checks`} (${sentinels.length})` : gt`Checks`,
+              value: "instructions",
+              label: gt({ context: "Bot memory, instructions and working notes" })`Memory`,
             },
+            { value: "checks", label: gt`Checks` },
+            { value: "tasks", label: gt`Tasks` },
             { value: "settings", label: gt`Profile` },
           ]}
         />
@@ -445,6 +558,23 @@ export function BotDutySheet(props: {
           </FormSection>
         ) : null}
 
+        {activeTab === "tasks" && bot ? (
+          <DecisionHistory
+            environmentId={props.environmentId}
+            threadId={props.threadId}
+            onOpen={(id) => {
+              props.onClose();
+              openReceipt({ environmentId: props.environmentId, threadId: id });
+            }}
+          />
+        ) : null}
+        {activeTab === "tasks" ? (
+          <MobileBotHistory
+            section="tasks"
+            thread={{ id: props.threadId, environmentId: props.environmentId }}
+            onClose={props.onClose}
+          />
+        ) : null}
         {activeTab === "instructions" ? (
           <>
             <FormSection title={gt`Autonomy level`}>
@@ -463,43 +593,73 @@ export function BotDutySheet(props: {
               />
             </FormSection>
 
-            <FormSection
-              title={`${gt`Instructions`} (${charterBytes}/${T4_BOT_CHARTER_MAX_BYTES} B)`}
-            >
-              <TextInput
-                multiline
-                value={charterMd}
-                editable={props.canOperate && !busy}
-                onChangeText={setDraftCharter}
-                placeholder={gt`Mission goals, routine actions allowed without asking, and redlines requiring a Decision Card.`}
-                className="min-h-28 rounded-xl border border-border-subtle bg-screen px-3 py-2.5 text-sm text-foreground"
-                textAlignVertical="top"
+            {bot && props.canOperate ? (
+              <Button
+                label={editing ? gt`Preview` : gt`Edit`}
+                tone="text"
+                size="compact"
+                onPress={() => setEditing(!editing)}
               />
+            ) : null}
+            <FormSection
+              title={
+                editing
+                  ? `${gt`Instructions`} (${charterBytes}/${T4_BOT_CHARTER_MAX_BYTES} B)`
+                  : gt`Instructions`
+              }
+            >
+              {editing ? (
+                <TextInput
+                  multiline
+                  value={charterMd}
+                  editable={props.canOperate && !busy}
+                  onChangeText={editCharter}
+                  placeholder={gt`Mission goals, routine actions allowed without asking, and redlines requiring a Decision Card.`}
+                  className="min-h-28 rounded-xl border border-border-subtle bg-screen px-3 py-2.5 text-sm text-foreground"
+                  textAlignVertical="top"
+                />
+              ) : (
+                <SelectableMarkdownText
+                  markdown={charterMd || gt`Empty`}
+                  textStyle={styles.nativeTextStyle}
+                  onLinkPress={openLink}
+                />
+              )}
             </FormSection>
 
             <FormSection
               title={
-                bot
-                  ? `${gt`Working notes`} v${bot.pinboardRev} (${pinboardBytes}/${T4_BOT_PINBOARD_MAX_BYTES} B)`
-                  : `${gt`Working notes`} (${pinboardBytes}/${T4_BOT_PINBOARD_MAX_BYTES} B)`
+                !editing
+                  ? gt`Working notes`
+                  : bot
+                    ? `${gt`Working notes`} v${bot.pinboardRev} (${pinboardBytes}/${T4_BOT_PINBOARD_MAX_BYTES} B)`
+                    : `${gt`Working notes`} (${pinboardBytes}/${T4_BOT_PINBOARD_MAX_BYTES} B)`
               }
             >
-              <TextInput
-                multiline
-                value={pinboardMd}
-                editable={props.canOperate && !busy}
-                onChangeText={setDraftPinboard}
-                placeholder={gt`Standing notes, temporary holds, or thresholds shared between you and the bot.`}
-                className="min-h-24 rounded-xl border border-border-subtle bg-screen px-3 py-2.5 text-sm text-foreground"
-                textAlignVertical="top"
-              />
+              {editing ? (
+                <TextInput
+                  multiline
+                  value={pinboardMd}
+                  editable={props.canOperate && !busy}
+                  onChangeText={editPinboard}
+                  placeholder={gt`Standing notes, temporary holds, or thresholds shared between you and the bot.`}
+                  className="min-h-24 rounded-xl border border-border-subtle bg-screen px-3 py-2.5 text-sm text-foreground"
+                  textAlignVertical="top"
+                />
+              ) : (
+                <SelectableMarkdownText
+                  markdown={pinboardMd || gt`Empty`}
+                  textStyle={styles.nativeTextStyle}
+                  onLinkPress={openLink}
+                />
+              )}
               {bot && bot.pinboardHistory.length > 0 && props.canOperate ? (
                 <Button
                   label={gt`Undo notes`}
                   icon="arrow.uturn.backward"
                   size="compact"
                   tone="text"
-                  disabled={busy}
+                  disabled={busy || draftPinboard !== null}
                   onPress={() => void handleUndoPinboard()}
                 />
               ) : null}
@@ -525,6 +685,26 @@ export function BotDutySheet(props: {
                 />
               </View>
             </FormSection>
+            {bot ? (
+              <View className="h-1 overflow-hidden rounded-full bg-subtle-strong">
+                <View
+                  className="h-full rounded-full bg-primary"
+                  style={{
+                    width: `${Math.min(100, (100 * bot.wakesLastHour) / bot.maxWakesPerHour)}%`,
+                  }}
+                />
+              </View>
+            ) : null}
+            {sentinels.some(
+              (item) => item.state === "active" && item.trustLevel === "untrusted_external",
+            ) ? (
+              <Text className="text-xs text-foreground-secondary">{gt`External ingress guard`}</Text>
+            ) : null}
+            <MobileBotHistory
+              section="quiet"
+              thread={{ id: props.threadId, environmentId: props.environmentId }}
+              onClose={props.onClose}
+            />
 
             {bot ? (
               <FormSection title={gt`Scheduled Checks & Alarms`}>
@@ -547,6 +727,9 @@ export function BotDutySheet(props: {
                             <Text className="text-2xs text-foreground-muted" numberOfLines={2}>
                               {sentinel.gateCommand}
                             </Text>
+                          ) : null}
+                          {props.canOperate && bot?.pausedUntil !== undefined ? (
+                            <CheckTrial environmentId={props.environmentId} sentinel={sentinel} />
                           ) : null}
                           {sentinel.alarmReason ? (
                             <Text className="text-2xs text-foreground-secondary">
@@ -643,16 +826,18 @@ export function BotDutySheet(props: {
                 placeholder={gt`Bot name`}
                 className="rounded-xl border border-border-subtle bg-screen px-3 py-2.5 text-sm text-foreground"
               />
-              <TextInput
-                value={slugValue}
-                editable={props.canOperate && !busy}
-                autoCapitalize="none"
-                autoCorrect={false}
-                maxLength={32}
-                onChangeText={(text) => setDraftSlug(text.replace(/^[@＠]+/u, "").toLowerCase())}
-                placeholder={`@${slugPlaceholder}`}
-                className="rounded-xl border border-border-subtle bg-screen px-3 py-2.5 text-sm text-foreground"
-              />
+              {bot === null || bot.slug ? (
+                <TextInput
+                  value={slugValue}
+                  editable={props.canOperate && !busy}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  maxLength={32}
+                  onChangeText={(text) => setDraftSlug(text.replace(/^[@＠]+/u, "").toLowerCase())}
+                  placeholder={`@${slugPlaceholder}`}
+                  className="rounded-xl border border-border-subtle bg-screen px-3 py-2.5 text-sm text-foreground"
+                />
+              ) : null}
               <TextInput
                 value={roleSubtitle}
                 editable={props.canOperate && !busy}
@@ -763,12 +948,6 @@ export function BotDutySheet(props: {
             {bot && props.canOperate ? (
               <ListSection>
                 <ListActionRow
-                  icon={bot.enabled ? "pause" : "play"}
-                  label={bot.enabled ? gt`Pause Bot Duty` : gt`Resume Bot Duty`}
-                  disabled={busy}
-                  onPress={() => void handleSave(!bot.enabled)}
-                />
-                <ListActionRow
                   icon="trash"
                   label={gt`Remove Bot Duty`}
                   tone="danger"
@@ -780,7 +959,7 @@ export function BotDutySheet(props: {
           </>
         ) : null}
 
-        {props.canOperate ? (
+        {props.canOperate && hasEdits && activeTab !== "tasks" ? (
           <View className="gap-2">
             {revisionConflictMessage ? (
               <View className="gap-2 rounded-xl border border-warning/45 bg-warning/10 p-3">
@@ -802,7 +981,13 @@ export function BotDutySheet(props: {
                     label={gt`Keep my edits`}
                     size="compact"
                     tone="primary"
-                    onPress={() => setRevisionConflictMessage(null)}
+                    onPress={() => {
+                      if (bot && draftCharter)
+                        setDraftCharter({ ...draftCharter, rev: bot.charterRev });
+                      if (bot && draftPinboard)
+                        setDraftPinboard({ ...draftPinboard, rev: bot.pinboardRev });
+                      setRevisionConflictMessage(null);
+                    }}
                   />
                 </View>
               </View>
@@ -812,7 +997,7 @@ export function BotDutySheet(props: {
               tone="primary"
               fullWidth
               loading={busy}
-              disabled={busy || overBudget}
+              disabled={busy || overBudget || revisionConflictMessage !== null}
               onPress={() => void handleSave()}
             />
           </View>

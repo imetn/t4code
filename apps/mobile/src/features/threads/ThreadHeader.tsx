@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react-native";
-import { use, useState } from "react";
+import { use, useState, type ReactNode } from "react";
 import { Platform, useWindowDimensions, View } from "react-native";
 
 import { AppBar } from "../../components/ui/AppBar";
@@ -129,6 +129,7 @@ function ThreadHeaderTitle(props: {
 
 export function ThreadHeader(props: {
   readonly title: string;
+  readonly botTitle?: ReactNode;
   readonly subtitle: string;
   readonly hostResourcesTarget?: {
     readonly environmentId: EnvironmentId;
@@ -252,8 +253,9 @@ export function ThreadHeader(props: {
   }
 
   const hostResourcesTarget = props.hostResourcesTarget;
-  const headerTitle =
-    Platform.OS === "ios" && hostResourcesTarget
+  const headerTitle = props.botTitle
+    ? () => props.botTitle
+    : Platform.OS === "ios" && hostResourcesTarget
       ? () => (
           <ThreadHeaderTitle
             title={props.title}
@@ -270,10 +272,12 @@ export function ThreadHeader(props: {
       title={props.title}
       subtitle={props.subtitle}
       headerTitle={headerTitle}
+      titleContent={props.botTitle}
       optionsVersion={
         headerTitle
           ? [
               props.title,
+              props.botTitle,
               props.subtitle,
               columnWidth,
               hostResourcesTarget?.environmentId,

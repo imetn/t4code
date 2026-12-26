@@ -1,6 +1,11 @@
+import { BotHome } from "../t4/bots/BotHome";
+import { BotActivityCard } from "../t4/bots/BotActivityCard";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { foldQuietBotTimelineEntries } from "@t3tools/client-runtime/t4/proactive-bots";
+import {
+  foldQuietBotTimelineEntries,
+  indexBotActivity,
+} from "@t3tools/client-runtime/t4/proactive-bots";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, Var } from "gt-react";
 import { CheckCircle2Icon, EyeIcon, EyeOffIcon } from "lucide-react";
@@ -8,7 +13,7 @@ import { type ComponentProps, useLayoutEffect } from "react";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
 import { useThreadNodes, useTimelineVisibleTurnItems } from "../../state/entities";
-import { threadBotQuietChecksAtom } from "../../state/proactiveBots";
+import { threadBotAtom, threadBotQuietChecksAtom } from "../../state/proactiveBots";
 import {
   peekRememberedThreadTimeline,
   rememberReadyThreadTimeline,
@@ -153,6 +158,7 @@ export function ThreadTimeline({
   const visibleTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
   const quietKey = threadDetailRef ? scopedThreadKey(threadDetailRef) : "";
   const quietChecks = useAtomValue(threadBotQuietChecksAtom(quietKey));
+  const bot = useAtomValue(threadBotAtom(quietKey));
   const revealQuiet = useBotSheetStore((state) =>
     quietKey !== "" ? state.revealedQuietThreadKeys.has(quietKey) : false,
   );
@@ -194,17 +200,32 @@ export function ThreadTimeline({
     inspectEntry: inspectWebTimelineEntry,
   });
 
+  const activity = indexBotActivity(foldResult.entries);
+  const cards = (rows: typeof activity.tail | undefined) =>
+    rows?.map((row) => (
+      <BotActivityCard
+        key={row.item.id}
+        row={row}
+        environmentId={timelineProps.activeThreadEnvironmentId}
+        source={timelineProps.turnItemSource}
+      />
+    ));
   const renderBeforeRow =
-    foldResult.foldedSeamsByBeforeId.size > 0 && quietKey !== ""
+    (activity.before.size > 0 || foldResult.foldedSeamsByBeforeId.size > 0) && quietKey !== ""
       ? (rowId: string) => {
           const count = foldResult.foldedSeamsByBeforeId.get(rowId);
-          return count ? (
-            <BotQuietFoldDivider
-              count={count}
-              expanded={false}
-              onToggle={() => toggleReveal(quietKey)}
-            />
-          ) : null;
+          return (
+            <>
+              {cards(activity.before.get(rowId))}
+              {count ? (
+                <BotQuietFoldDivider
+                  count={count}
+                  expanded={false}
+                  onToggle={() => toggleReveal(quietKey)}
+                />
+              ) : null}
+            </>
+          );
         }
       : undefined;
 
@@ -224,8 +245,9 @@ export function ThreadTimeline({
     ) : null;
 
   const mergedFooter =
-    quietTailDivider !== null || footer != null ? (
+    activity.tail.length > 0 || quietTailDivider !== null || footer != null ? (
       <>
+        {cards(activity.tail)}
         {quietTailDivider}
         {footer}
       </>
@@ -243,6 +265,16 @@ export function ThreadTimeline({
       <MessagesTimeline
         {...timelineProps}
         syncing={syncing}
+        introduction={
+          bot && !detailLoading && !timelineProps.historyControls ? (
+            <BotHome
+              bot={bot}
+              environmentId={timelineProps.activeThreadEnvironmentId}
+              timestampFormat={timelineProps.timestampFormat}
+              compact={foldResult.entries.length > 0 || timelineProps.isWorking}
+            />
+          ) : null
+        }
         timelineEntries={foldResult.entries}
         renderBeforeRow={renderBeforeRow}
         footer={mergedFooter}

@@ -74,6 +74,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.botsUpsert]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsDemote]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsUndoPinboard]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsSchedule]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsTestCheck]: AuthTerminalOperateScope,
   [WS_METHODS.botsUpsertSentinel]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsRemoveSentinel]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsRespondInbox]: AuthOrchestrationOperateScope,
@@ -157,6 +159,8 @@ export function clientRpcRequiredScopes(
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
   // Configuring or activating a shell gate command executes arbitrary commands on the host, matching terminal scope.
+  if (method === WS_METHODS.botsTestCheck)
+    return [AuthOrchestrationOperateScope, AuthTerminalOperateScope];
   if (method === WS_METHODS.botsUpsertSentinel && input !== undefined) {
     const payload = decodeBotSentinelUpsert(input);
     if (

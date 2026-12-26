@@ -46,7 +46,7 @@ import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
 import {
-  handleSidebarBotFilterShortcut,
+  handleSidebarBotShortcut,
   registerSidebarNavigationCommands,
   SidebarNavigationGestures,
 } from "./sidebar/t4/sidebarNavigation";
@@ -337,7 +337,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
         // the toggle stays available everywhere else.
         return;
       }
-      if (handleSidebarBotFilterShortcut(event)) return;
+      if (handleSidebarBotShortcut(event, isSidebarVisible, toggleSidebar)) return;
       if (
         !isSidebarToggleShortcut(event, keybindings, {
           readContext: () => ({
@@ -363,7 +363,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
       window.removeEventListener("keydown", onKeyDown, true);
       unsubscribe?.();
     };
-  }, [keybindings, router, showSidebar, toggleSidebar, usagePageOpen]);
+  }, [isSidebarVisible, keybindings, router, showSidebar, toggleSidebar, usagePageOpen]);
 
   // The control lives as long as the shell, so it carries the shell's commands. Created
   // once so re-renders never re-register them.

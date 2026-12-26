@@ -533,6 +533,7 @@ export interface ThreadFeedProps {
   readonly mergeBackPending?: boolean;
   /** Thread states that close the feed: background work, then snooze or settle. */
   readonly statusLines?: ReadonlyArray<ThreadStatusLineModel>;
+  readonly introduction?: ReactNode;
   readonly footer?: ReactNode;
   readonly renderBeforeRow?: ((rowId: string) => ReactNode) | undefined;
   readonly contentPresentation: ThreadContentPresentation;
@@ -5619,6 +5620,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 {props.historyControls ? (
                   <ThreadFeedLoadEarlierControl {...props.historyControls} />
                 ) : null}
+                {props.introduction}
               </>
             }
             ListFooterComponent={
@@ -5662,6 +5664,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         </T3ScrollPull>
         {presentedFeed.length === 0 &&
         !props.footer &&
+        !props.introduction &&
         !props.worktreeSetup &&
         props.activeWorkStartedAt === null &&
         props.contentPresentation.kind === "ready" ? (

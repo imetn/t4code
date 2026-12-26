@@ -45,6 +45,8 @@ type T4WsMethod =
   | typeof WS_METHODS.botsUpsert
   | typeof WS_METHODS.botsDemote
   | typeof WS_METHODS.botsUndoPinboard
+  | typeof WS_METHODS.botsSchedule
+  | typeof WS_METHODS.botsTestCheck
   | typeof WS_METHODS.botsUpsertSentinel
   | typeof WS_METHODS.botsRemoveSentinel
   | typeof WS_METHODS.botsRespondInbox
@@ -105,6 +107,8 @@ export const makeHandlers = Effect.fn("T4WsRpc.makeHandlers")(function* (
     [WS_METHODS.botsUpsert]: (input) => bots.upsertBot(input),
     [WS_METHODS.botsDemote]: (input) => bots.demoteBot(input),
     [WS_METHODS.botsUndoPinboard]: (input) => bots.undoPinboard(input),
+    [WS_METHODS.botsSchedule]: (input) => bots.schedule(input),
+    [WS_METHODS.botsTestCheck]: (input) => bots.testCheck(input),
     [WS_METHODS.botsUpsertSentinel]: (input) => bots.upsertSentinel(input),
     [WS_METHODS.botsRemoveSentinel]: (input) => bots.removeSentinel(input),
     [WS_METHODS.botsRespondInbox]: (input) => bots.respondInbox(input),

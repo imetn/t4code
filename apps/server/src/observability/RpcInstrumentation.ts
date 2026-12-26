@@ -327,6 +327,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.botsUpsert]: "proactiveBots",
   [WS_METHODS.botsDemote]: "proactiveBots",
   [WS_METHODS.botsUndoPinboard]: "proactiveBots",
+  [WS_METHODS.botsSchedule]: "proactiveBots",
+  [WS_METHODS.botsTestCheck]: "proactiveBots",
   [WS_METHODS.botsUpsertSentinel]: "proactiveBots",
   [WS_METHODS.botsRemoveSentinel]: "proactiveBots",
   [WS_METHODS.botsRespondInbox]: "proactiveBots",

@@ -1,3 +1,11 @@
+import {
+  botDailyStats,
+  botWorkSummary,
+  botStatusLabel,
+} from "@t3tools/client-runtime/t4/proactive-bots";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { useThreadShell } from "../../state/entities";
+import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import {
@@ -12,6 +20,10 @@ import {
   formatBotMachineBadge,
   formatBotScopeSummary,
   summarizeBotHeartbeat,
+  matchesBotSearch,
+  botDutyStatus,
+  botHireRetryThread,
+  type PendingBotHire,
   type T4BotAvatarColor,
 } from "@t3tools/client-runtime/t4/proactive-bots";
 import {
@@ -28,7 +40,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { GlassView } from "expo-glass-effect";
 import { T, useGT, useMessages } from "gt-react-native";
-import { use, useMemo, useState } from "react";
+import { use, useMemo, useRef, useState } from "react";
 import { Keyboard, Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { withUniwind } from "uniwind";
@@ -58,6 +70,7 @@ import { threadListEnvironmentsAtom } from "../../state/presentation";
 import {
   mobileHireBotSheetOpenAtom,
   proactiveBotsEnvironment,
+  useThreadBotDispatchedTasks,
   useMobileScopedBotsIndex,
   type MobileScopedBotRecord,
 } from "../../state/proactiveBots";
@@ -98,6 +111,100 @@ function resolveFirstProviderModelSelection(
   return null;
 }
 
+function BotReportRow({
+  record,
+  day,
+  onOpen,
+}: {
+  record: MobileScopedBotRecord;
+  day: number;
+  onOpen: () => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const { bot, environmentId } = record;
+  const shell = useThreadShell({ environmentId, threadId: bot.threadId });
+  const activity = botDailyStats(bot, day, m);
+  const tasks = useThreadBotDispatchedTasks(environmentId, bot.threadId);
+  const summary = botWorkSummary(record, tasks, m);
+  const working = bot.enabled && shell && isThreadWorking(shell);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={onOpen}
+      className="gap-3 rounded-2xl border border-border-subtle bg-card p-3.5 active:opacity-70"
+    >
+      <View className="flex-row items-center gap-2.5">
+        <MobileBotAvatar
+          name={bot.name}
+          seed={bot.threadId}
+          avatar={bot.avatar}
+          avatarText={bot.avatarText}
+          avatarColor={bot.avatarColor}
+          size="md"
+          statusTone={bot.enabled ? "armed" : "paused"}
+        />
+        <View className="min-w-0 flex-1 gap-0.5">
+          <Text className="font-t3-semibold text-sm text-foreground" numberOfLines={1}>
+            {bot.name}
+          </Text>
+          <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+            {record.environmentLabel} / {activity?.day ?? gt`Update required`}
+          </Text>
+        </View>
+        {day === 0 ? (
+          <View className="max-w-[48%] items-end">
+            <Text
+              className={
+                summary.alert
+                  ? "text-xs text-warning-foreground"
+                  : "text-xs text-foreground-secondary"
+              }
+            >
+              {working ? botStatusLabel("working", m) : summary.state}
+            </Text>
+            <Text className="text-xs text-foreground-muted" numberOfLines={1} adjustsFontSizeToFit>
+              {summary.budget}
+            </Text>
+          </View>
+        ) : null}
+        <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
+      </View>
+      {activity ? (
+        <View className="flex-row gap-0.5 rounded-xl bg-subtle py-2">
+          {activity.cells.map(([label, value]) => (
+            <View key={label} className="min-w-0 flex-1 items-center gap-0.5">
+              <Text className="font-t3-semibold text-sm text-foreground">{value}</Text>
+              <Text
+                className="text-2xs text-foreground-muted"
+                numberOfLines={1}
+                adjustsFontSizeToFit
+              >
+                {label}
+              </Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
+      {day === 0 && summary.workload ? (
+        <Text className="text-xs text-foreground-secondary" numberOfLines={1}>
+          {summary.workload}
+        </Text>
+      ) : null}
+      {day === 0 && summary.alert ? (
+        <Text numberOfLines={2} className="text-xs text-warning-foreground">
+          {summary.alert}
+        </Text>
+      ) : null}
+      {activity?.highlight && (day !== 0 || activity.highlight !== summary.alert) ? (
+        <Text className="text-xs text-foreground-secondary" numberOfLines={3}>
+          {activity.highlight}
+        </Text>
+      ) : null}
+    </Pressable>
+  );
+}
+
 function MobileBotContactRow(props: {
   readonly record: MobileScopedBotRecord;
   readonly selected?: boolean;
@@ -127,7 +234,9 @@ function MobileBotContactRow(props: {
     record.extraEnvironmentLabels,
   );
   const urgentTop = record.urgentInbox[0] ?? null;
-  const statusTone = !bot.enabled ? "paused" : record.urgentInbox.length > 0 ? "decision" : "armed";
+  const shell = useThreadShell({ environmentId: record.environmentId, threadId: bot.threadId });
+  const status = botDutyStatus(bot, record.urgentInbox.length, !!shell && isThreadWorking(shell));
+  const statusTone = status === "working" ? "armed" : status;
 
   return (
     <Pressable
@@ -156,7 +265,7 @@ function MobileBotContactRow(props: {
             {bot.name}
           </Text>
           <View className="shrink-0 flex-row items-center gap-1.5">
-            {!bot.enabled ? (
+            {status === "paused" ? (
               <Text className="text-2xs text-foreground-muted">{gt`Paused`}</Text>
             ) : record.urgentInbox.length > 0 ? (
               <View className="rounded-full bg-warning/20 px-1.5 py-0.5">
@@ -164,6 +273,8 @@ function MobileBotContactRow(props: {
                   {gt`${{ count: record.urgentInbox.length }} pending`}
                 </Text>
               </View>
+            ) : status === "working" ? (
+              <Text className="text-2xs text-primary-text">{gt`Working`}</Text>
             ) : heartbeat.failingSentinelCount > 0 ? (
               <Text className="font-t3-medium text-2xs text-danger-foreground">
                 {gt`Check failed`}
@@ -277,8 +388,10 @@ function MobileHireBotSheet(props: {
     }
   };
 
+  const pendingHire = useRef<PendingBotHire | "busy" | null>(null);
+
   const handleHire = async () => {
-    if (!effectiveEnvId) return;
+    if (!effectiveEnvId || pendingHire.current === "busy") return;
     const serverConfig = serverConfigs.get(effectiveEnvId);
     const machineProjects = allProjects.filter((p) => p.environmentId === effectiveEnvId);
     const anchorProject = machineProjects.find((p) => p.isScratch) ?? machineProjects[0] ?? null;
@@ -293,30 +406,40 @@ function MobileHireBotSheet(props: {
       return;
     }
     const preset = T4_BOT_PLAYBOOKS.find((p) => p.id === playbookId) ?? firstPreset;
-    const threadId = ThreadId.make(uuidv4());
     const trimmedName = name.trim() || formatBotPlaybookDefaultName(preset.id, m) || gt`New Bot`;
+    const target = {
+      environmentId: effectiveEnvId,
+      projectId: anchorProjectId,
+      title: trimmedName,
+    };
+    const retryThreadId = botHireRetryThread(pendingHire.current, target);
+    const threadId = retryThreadId ?? ThreadId.make(uuidv4());
+    pendingHire.current = "busy";
     setBusy(true);
 
-    const created = await createThreadCmd({
-      environmentId: effectiveEnvId,
-      input: {
-        threadId,
-        projectId: anchorProjectId,
-        title: trimmedName,
-        modelSelection,
-        runtimeMode: "auto",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-        creationSource: "mobile",
-      },
-    });
-    if (created._tag === "Failure") {
-      setBusy(false);
-      if (isAtomCommandInterrupted(created)) return;
-      const err = squashAtomCommandFailure(created);
-      Dialog.alert(gt`Could not create Bot`, err instanceof Error ? err.message : gt`Try again.`);
-      return;
+    if (retryThreadId === null) {
+      const created = await createThreadCmd({
+        environmentId: effectiveEnvId,
+        input: {
+          threadId,
+          projectId: anchorProjectId,
+          title: trimmedName,
+          modelSelection,
+          runtimeMode: "auto",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          creationSource: "mobile",
+        },
+      });
+      if (created._tag === "Failure") {
+        pendingHire.current = null;
+        setBusy(false);
+        if (isAtomCommandInterrupted(created)) return;
+        const err = squashAtomCommandFailure(created);
+        Dialog.alert(gt`Could not create Bot`, err instanceof Error ? err.message : gt`Try again.`);
+        return;
+      }
     }
 
     const promoted = await upsertBot({
@@ -338,6 +461,7 @@ function MobileHireBotSheet(props: {
       },
     });
     if (promoted._tag === "Failure") {
+      pendingHire.current = { ...target, threadId };
       setBusy(false);
       if (isAtomCommandInterrupted(promoted)) return;
       const err = squashAtomCommandFailure(promoted);
@@ -370,6 +494,7 @@ function MobileHireBotSheet(props: {
     }
 
     const avatarUnsupportedByServer = promoted.value.bot.avatar === undefined;
+    pendingHire.current = null;
     setBusy(false);
     if (sentinelError !== null) {
       Dialog.alert(gt`Specialist hired, but sentinel could not start`, sentinelError);
@@ -557,6 +682,7 @@ export function BotsScreen(
   );
   const environmentOrder = useAtomValue(environmentOrderAtom);
   const {
+    retryingEnvironments,
     environments: rawEnvironments,
     allBots,
     actionableInbox,
@@ -664,16 +790,7 @@ export function BotsScreen(
     if (needsDecisionOnly && record.urgentInbox.length === 0) {
       return false;
     }
-    if (normalizedQuery.length > 0) {
-      const projTitles = record.bot.assignedProjectIds
-        .map((id) => resolveProjectTitle(record.environmentId, id) ?? "")
-        .join(" ");
-      const envLabels = [record.environmentLabel, ...record.extraEnvironmentLabels].join(" ");
-      const haystack =
-        `${record.bot.name} ${record.bot.roleSubtitle} ${envLabels} ${projTitles}`.toLowerCase();
-      if (!haystack.includes(normalizedQuery)) return false;
-    }
-    return true;
+    return matchesBotSearch(record, normalizedQuery, resolveProjectTitle);
   });
 
   const globalBots = filteredBots.filter((record) => record.bot.assignedProjectIds.length === 0);
@@ -736,6 +853,13 @@ export function BotsScreen(
   const defaultHireEnvironmentId =
     effectiveSelectedEnvironmentIds.length === 1 ? effectiveSelectedEnvironmentIds[0]! : null;
 
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportDay, setReportDay] = useState<"today" | "yesterday">("today");
+  const retryingHosts = retryingEnvironments
+    .filter(
+      (env) => !selectedEnvironmentIds.length || selectedEnvironmentIds.includes(env.environmentId),
+    )
+    .map((env) => env.environmentLabel);
   const surfaceClass = sidebar ? "bg-drawer" : "bg-screen";
 
   return (
@@ -884,6 +1008,16 @@ export function BotsScreen(
             }}
           />
 
+          {filteredBots.length ? (
+            <Chip
+              label={gt`Daily report`}
+              accessibilityLabel={gt`Daily report`}
+              onPress={() => {
+                setReportDay("today");
+                setReportOpen(true);
+              }}
+            />
+          ) : null}
           {showNeedsDecision ? (
             <Chip
               label={gt`Needs decision`}
@@ -935,6 +1069,11 @@ export function BotsScreen(
         </ScrollView>
 
         <View className="gap-4 px-5 pt-1">
+          {retryingHosts.length ? (
+            <Text accessibilityRole="alert" className="text-xs text-warning-foreground">
+              {gt`Retrying Bot sync`} / {retryingHosts.join(", ")}
+            </Text>
+          ) : null}
           {filteredInbox.length > 0 ? (
             <View className="gap-2">
               <Text className="px-1 font-t3-semibold text-xs text-warning-foreground">
@@ -991,7 +1130,7 @@ export function BotsScreen(
             </View>
           ) : null}
 
-          {filteredBots.length === 0 ? (
+          {filteredBots.length === 0 && !retryingHosts.length ? (
             <EmptyState
               title={
                 normalizedQuery.length > 0
@@ -1062,6 +1201,40 @@ export function BotsScreen(
         </View>
       </ScreenScrollView>
 
+      {reportOpen ? (
+        <Sheet title={gt`Daily report`} onClose={() => setReportOpen(false)}>
+          <SheetScrollView
+            contentContainerStyle={{
+              paddingHorizontal: 20,
+              paddingTop: 12,
+              paddingBottom: 32,
+              gap: 12,
+            }}
+          >
+            <SegmentedControl
+              variant="card"
+              size="compact"
+              selected={reportDay}
+              onSelect={setReportDay}
+              options={[
+                { value: "today", label: gt`Today` },
+                { value: "yesterday", label: gt`Yesterday` },
+              ]}
+            />
+            {filteredBots.map((record) => (
+              <BotReportRow
+                key={record.threadKey}
+                record={record}
+                day={reportDay === "today" ? 0 : 1}
+                onOpen={() => {
+                  setReportOpen(false);
+                  selectBotThread(record.environmentId, record.bot.threadId);
+                }}
+              />
+            ))}
+          </SheetScrollView>
+        </Sheet>
+      ) : null}
       {hireOpen ? (
         <MobileHireBotSheet
           defaultEnvironmentId={defaultHireEnvironmentId}

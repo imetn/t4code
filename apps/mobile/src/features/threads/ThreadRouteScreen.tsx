@@ -1,3 +1,4 @@
+import { MobileBotHeader } from "./t4/BotInboxCard";
 import * as Dialog from "../../components/ui/Dialog";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
@@ -69,7 +70,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { dismissGitActionResult, useGitActionProgress } from "../../state/use-vcs-action-state";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
-  pendingBotDutyThreadKeyAtom,
+  pendingBotDutyAtom,
   threadBotAtom,
   useEnvironmentSupportsProactiveBots,
 } from "../../state/proactiveBots";
@@ -1683,10 +1684,10 @@ function ThreadRouteContent(
     threadBotAtom(selectedThread ? `${selectedThread.environmentId}:${selectedThread.id}` : ""),
   );
   const [botDutyThreadKey, setBotDutyThreadKey] = useState<string | null>(null);
-  const pendingBotDutyThreadKey = useAtomValue(pendingBotDutyThreadKeyAtom);
+  const pendingBotDuty = useAtomValue(pendingBotDutyAtom);
   const isBotDutySheetOpen =
     routeThreadIdentity !== null &&
-    (botDutyThreadKey === routeThreadIdentity || pendingBotDutyThreadKey === routeThreadIdentity);
+    (botDutyThreadKey === routeThreadIdentity || pendingBotDuty?.threadKey === routeThreadIdentity);
   const canConfigureBotDuty =
     supportsProactiveBots &&
     !props.inspectorPresentation &&
@@ -1767,7 +1768,18 @@ function ThreadRouteContent(
           header={
             props.inspectorPresentation ? null : (
               <ThreadRouteHeader
-                title={selectedThread.title}
+                title={activeThreadBot?.name ?? selectedThread.title}
+                botTitle={
+                  activeThreadBot && canConfigureBotDuty ? (
+                    <MobileBotHeader
+                      bot={activeThreadBot}
+                      thread={selectedThread}
+                      host={selectedEnvironmentConnection?.environmentLabel}
+                      connectionStatus={threadStatusLabel}
+                      onPress={() => setBotDutyThreadKey(routeThreadIdentity)}
+                    />
+                  ) : null
+                }
                 environmentId={selectedThread.environmentId}
                 connected={routeConnectionState === "connected"}
                 project={selectedThreadProject}
@@ -1906,6 +1918,9 @@ function ThreadRouteContent(
       {renderThreadRouteBody()}
       {canConfigureBotDuty && selectedThread !== null && isBotDutySheetOpen ? (
         <BotDutySheet
+          initialTab={
+            pendingBotDuty?.threadKey === routeThreadIdentity ? pendingBotDuty.tab : undefined
+          }
           environmentId={selectedThread.environmentId}
           projectId={selectedThread.projectId}
           projectHint={
@@ -1918,8 +1933,8 @@ function ThreadRouteContent(
           canOperate={canOperateThread}
           onClose={() => {
             setBotDutyThreadKey(null);
-            if (pendingBotDutyThreadKey === routeThreadIdentity) {
-              appAtomRegistry.set(pendingBotDutyThreadKeyAtom, null);
+            if (pendingBotDuty?.threadKey === routeThreadIdentity) {
+              appAtomRegistry.set(pendingBotDutyAtom, null);
             }
           }}
         />

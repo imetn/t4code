@@ -1,3 +1,10 @@
+import { useQuietThreadShell } from "~/state/entities";
+import { openBotDutySheetForThread } from "~/state/proactiveBots";
+import { LatestDecision } from "./BotOperations";
+import { botDeadline } from "@t3tools/client-runtime/t4/proactive-bots";
+import { useNavigate } from "@tanstack/react-router";
+import { buildThreadRouteParams } from "~/threadRoutes";
+import { BotAvatarBadge } from "./BotAvatarBadge";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -6,6 +13,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   formatBotAutonomyLabel,
+  botSummarySpans,
   formatBotInboxLevelLabel,
   type ScopedBotHeartbeatSummary,
   type ScopedBotInboxCard,
@@ -17,7 +25,6 @@ import { T, useGT, useMessages, Var } from "gt-react";
 import {
   ActivityIcon,
   AlertTriangleIcon,
-  BotIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronUpIcon,
@@ -64,6 +71,7 @@ function BotInboxDecisionCard(props: {
   const m = useMessages();
   const { card } = props;
   const { item } = card;
+  const bot = useThreadBot(card.environmentId, item.botThreadId);
   const canRespond = useAtomValue(
     proactiveBotsEnvironment.respondInbox.permissionAtom(card.environmentId),
   );
@@ -79,6 +87,16 @@ function BotInboxDecisionCard(props: {
     readonly currentFingerprint: string | null;
   } | null>(null);
 
+  const schedule = useAtomCommand(proactiveBotsEnvironment.schedule);
+  const [later, setLater] = useState(false);
+  const snooze = async (delay: "hour" | "morning") => {
+    setBusyOptionId("__snooze__");
+    await schedule({
+      environmentId: card.environmentId,
+      input: { kind: "snooze", inboxId: item.id, until: botDeadline(delay) },
+    });
+    setBusyOptionId(null);
+  };
   const submitAnswer = async (selectedOptionId: string | null, acknowledgeDrift = false) => {
     setBusyOptionId(selectedOptionId ?? "__ack__");
     const trimmedNote = note.trim();
@@ -145,7 +163,14 @@ function BotInboxDecisionCard(props: {
                 props.onOpenThread?.(scopeThreadRef(card.environmentId, item.botThreadId))
               }
             >
-              <BotIcon className="size-3.5 shrink-0" />
+              <BotAvatarBadge
+                name={card.botName}
+                seed={item.botThreadId}
+                avatar={bot?.avatar}
+                avatarText={bot?.avatarText}
+                avatarColor={bot?.avatarColor}
+                size="sm"
+              />
               <span className="truncate">
                 {props.showEnvironmentLabel
                   ? `${card.environmentLabel} / ${card.botName}`
@@ -154,7 +179,14 @@ function BotInboxDecisionCard(props: {
             </button>
           ) : (
             <span className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground">
-              <BotIcon className="size-3.5 shrink-0" />
+              <BotAvatarBadge
+                name={card.botName}
+                seed={item.botThreadId}
+                avatar={bot?.avatar}
+                avatarText={bot?.avatarText}
+                avatarColor={bot?.avatarColor}
+                size="sm"
+              />
               <span className="truncate">
                 {props.showEnvironmentLabel
                   ? `${card.environmentLabel} / ${card.botName}`
@@ -223,7 +255,23 @@ function BotInboxDecisionCard(props: {
       <div className="min-w-0">
         <p className="text-sm font-medium text-foreground">{item.title}</p>
         <p className="mt-0.5 line-clamp-3 whitespace-pre-line text-xs text-muted-foreground">
-          {item.summaryMd}
+          {botSummarySpans(item.summaryMd).map(({ text, marks, start }) =>
+            marks.length === 0 ? (
+              text
+            ) : (
+              <span
+                key={start}
+                className={cn(
+                  marks.includes("bold") && "font-semibold text-foreground",
+                  marks.includes("code") && "font-mono",
+                  marks.includes("strike") && "line-through",
+                  marks.includes("italic") && "italic",
+                )}
+              >
+                {text}
+              </span>
+            ),
+          )}
         </p>
       </div>
 
@@ -297,6 +345,34 @@ function BotInboxDecisionCard(props: {
                 <span>{opt.label}</span>
               </Button>
             ))}
+            {bot?.pausedUntil !== undefined && item.level !== "digest" ? (
+              <>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={busyOptionId !== null}
+                  onClick={() => setLater(!later)}
+                >
+                  {later ? gt`Cancel` : gt`Later`}
+                </Button>
+                {later ? (
+                  <>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={busyOptionId !== null}
+                      onClick={() => void snooze("hour")}
+                    >{gt`1 hour`}</Button>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={busyOptionId !== null}
+                      onClick={() => void snooze("morning")}
+                    >{gt`Tomorrow at 9 AM`}</Button>
+                  </>
+                ) : null}
+              </>
+            ) : null}
             {item.options.length === 0 ? (
               <Button
                 type="button"
@@ -354,12 +430,7 @@ function HeartbeatPill(props: {
           : "border-border/70 bg-card text-muted-foreground hover:text-foreground",
       )}
     >
-      <BotIcon
-        className={cn(
-          "size-3.5 shrink-0",
-          summary.failingSentinelCount > 0 ? "text-destructive" : "text-success-foreground",
-        )}
-      />
+      <BotAvatarBadge {...summary.bot} seed={summary.bot.threadId} size="xs" />
       <span className="max-w-44 truncate font-medium text-foreground">
         {props.showEnvironmentLabel
           ? `${summary.environmentLabel} / ${summary.bot.name}`
@@ -549,17 +620,38 @@ export function ThreadBotInboxStack(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
 }) {
+  const navigate = useNavigate();
   const bot = useThreadBot(props.environmentId, props.threadId);
   const items = useThreadBotOpenInbox(props.environmentId, props.threadId);
   const [showAll, setShowAll] = useState(false);
   const actionable = items.filter((item) => item.level !== "digest");
-  if (actionable.length === 0) return null;
+  const currentThread = useQuietThreadShell({
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+  });
+  if (actionable.length === 0)
+    return bot && currentThread ? (
+      <LatestDecision
+        environmentId={props.environmentId}
+        threadId={props.threadId}
+        onOpen={() => openBotDutySheetForThread(currentThread, "tasks")}
+      />
+    ) : null;
 
   return (
     <div className="mb-2 flex w-full flex-col gap-2">
       {(showAll ? actionable : actionable.slice(0, 2)).map((item) => (
         <BotInboxDecisionCard
           key={item.id}
+          {...(item.resumeThreadId && item.resumeThreadId !== props.threadId
+            ? {
+                onOpenThread: (ref: ScopedThreadRef) =>
+                  void navigate({
+                    to: "/$environmentId/$threadId",
+                    params: buildThreadRouteParams(ref),
+                  }),
+              }
+            : {})}
           card={{
             environmentId: props.environmentId,
             environmentLabel: "",

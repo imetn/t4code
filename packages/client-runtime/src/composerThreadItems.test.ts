@@ -522,6 +522,19 @@ it("pins Specialist Bots on bare @, ranks shared-repo dual-device Bots first, an
     },
   ];
 
+  const legacy = makeTestBot("legacy", "Maintainer", []);
+  expect(
+    matchComposerBotItems({
+      bots: [
+        { environmentId: home, environmentLabel: "Home", bot: { ...legacy, slug: undefined } },
+      ],
+      environmentId: home,
+      linkedEnvironments: new Map(),
+      excludeThreadId: null,
+      query: "",
+    }),
+  ).toEqual([]);
+
   const inHomeShop = matchComposerBotItems({
     bots: candidates,
     environmentId: home,

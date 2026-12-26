@@ -171,12 +171,26 @@ const T4_BOT_SLUG_REGEX = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 export const T4BotSlug = TrimmedNonEmptyString.check(Schema.isPattern(T4_BOT_SLUG_REGEX));
 export type T4BotSlug = typeof T4BotSlug.Type;
 
+export const T4BotDailyActivity = Schema.Struct({
+  day: Schema.String,
+  highlight: Schema.NullOr(Schema.String),
+  checks: NonNegativeInt,
+  failures: NonNegativeInt,
+  wakes: NonNegativeInt,
+  received: NonNegativeInt,
+  answered: NonNegativeInt,
+});
+export type T4BotDailyActivity = typeof T4BotDailyActivity.Type;
+
 export const T4Bot = Schema.Struct({
   threadId: ThreadId,
   projectId: ProjectId,
   assignedProjectIds: Schema.Array(ProjectId),
   peerEnvironmentIds: Schema.Array(EnvironmentId),
-  slug: T4BotSlug,
+  // Hosts predating handles omit this field from snapshots and mutation replies.
+  slug: Schema.optional(T4BotSlug),
+  pausedUntil: Schema.optional(Schema.NullOr(IsoDateTime)),
+  activity: Schema.optional(Schema.Array(T4BotDailyActivity)),
   name: TrimmedNonEmptyString,
   roleSubtitle: Schema.String,
   avatarText: Schema.NullOr(Schema.String),
@@ -231,6 +245,11 @@ export const T4BotInboxItem = Schema.Struct({
   id: T4BotInboxId,
   botThreadId: ThreadId,
   resumeThreadId: Schema.optional(Schema.NullOr(ThreadId)),
+  snoozedUntil: Schema.optional(Schema.NullOr(IsoDateTime)),
+  resumeStatus: Schema.optional(
+    Schema.Literals(["none", "pending", "dispatched", "skipped", "failed"]),
+  ),
+  resumedRunStatus: Schema.optional(OrchestrationV2RunStatus),
   projectId: ProjectId,
   level: T4BotInboxLevel,
   title: TrimmedNonEmptyString,
@@ -329,6 +348,7 @@ export const T4BotSentinelStatusResult = Schema.Struct({
     pinboardRev: NonNegativeInt,
     maxWakesPerHour: PositiveInt,
     wakesLastHour: NonNegativeInt,
+    activity: Schema.optional(Schema.Array(T4BotDailyActivity)),
   }),
   sentinels: Schema.Array(T4BotSentinel),
 });
@@ -594,6 +614,32 @@ export const T4BotSentinelRemoveResult = Schema.Struct({
   removed: Schema.Boolean,
 });
 export type T4BotSentinelRemoveResult = typeof T4BotSentinelRemoveResult.Type;
+
+export const T4BotScheduleInput = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("pause"),
+    threadId: ThreadId,
+    until: Schema.NullOr(IsoDateTime),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("snooze"),
+    inboxId: T4BotInboxId,
+    until: Schema.NullOr(IsoDateTime),
+  }),
+]);
+export type T4BotScheduleInput = typeof T4BotScheduleInput.Type;
+
+export const T4BotTestCheckInput = Schema.Struct({
+  botThreadId: ThreadId,
+  sentinelId: T4BotSentinelId,
+  expectedUpdatedAt: IsoDateTime,
+});
+export type T4BotTestCheckInput = typeof T4BotTestCheckInput.Type;
+export const T4BotTestCheckResult = Schema.Struct({
+  outcome: Schema.Literals(["failed", "wake", "silent"]),
+  output: Schema.String,
+});
+export type T4BotTestCheckResult = typeof T4BotTestCheckResult.Type;
 
 export const T4BotInboxRespondInput = Schema.Struct({
   inboxId: T4BotInboxId,

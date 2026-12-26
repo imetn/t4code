@@ -1,3 +1,4 @@
+import type { BotDutyTab } from "@t3tools/client-runtime/t4/proactive-bots";
 import { useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
@@ -40,9 +41,10 @@ import { workspaceConnections } from "./workspace";
 
 const quietBotThreadShellsAtom = quietThreadShellList(environmentThreadShells.threadShellsAtom);
 
-export const pendingBotDutyThreadKeyAtom = Atom.make<string | null>(null).pipe(
-  Atom.withLabel("mobile:pending-bot-duty-thread-key"),
-);
+export const pendingBotDutyAtom = Atom.make<{
+  readonly threadKey: string;
+  readonly tab?: BotDutyTab;
+} | null>(null).pipe(Atom.withLabel("mobile:pending-bot-duty"));
 
 export const mobileHireBotSheetOpenAtom = Atom.make<boolean>(false).pipe(
   Atom.withLabel("mobile:hire-bot-sheet-open"),
@@ -65,13 +67,15 @@ export function useEnvironmentSupportsProactiveBots(environmentId: EnvironmentId
 
 export const environmentProactiveBotsAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get): EnvironmentProactiveBotsState => {
-    const connected = get(workspaceConnections.environmentsAtom).some(
-      (environment) =>
-        environment.environmentId === environmentId &&
-        environment.isEnabled &&
-        environment.connectionState === "connected",
+    const host = get(workspaceConnections.environmentsAtom).find(
+      (environment) => environment.environmentId === environmentId && environment.isEnabled,
     );
-    if (!connected) return EMPTY_PROACTIVE_BOTS_STATE;
+    if (
+      !host ||
+      (host.connectionState !== "connected" &&
+        (host.connectionState !== "reconnecting" || host.awaitingApproval))
+    )
+      return EMPTY_PROACTIVE_BOTS_STATE;
     if (!get(environmentSupportsProactiveBotsAtom(environmentId))) {
       return EMPTY_PROACTIVE_BOTS_STATE;
     }
@@ -268,14 +272,20 @@ export interface MobileScopedBotRecord {
 
 const rawConnectedProactiveBotsAtom = Atom.make((get) => {
   const configs = get(environmentServerConfigsAtom);
-  const connected = get(workspaceConnections.environmentsAtom).filter(
-    (environment) => environment.isEnabled && environment.connectionState === "connected",
+  const hosts = get(workspaceConnections.environmentsAtom).filter(
+    (environment) =>
+      environment.isEnabled &&
+      (environment.connectionState === "connected" ||
+        (environment.connectionState === "reconnecting" &&
+          !environment.awaitingApproval &&
+          !environment.isExpectedOffline)),
   );
-  return connected.map((environment) => {
+  return hosts.map((environment) => {
     const serverConfig = configs.get(environment.environmentId) ?? null;
     return {
       environmentId: environment.environmentId,
       environmentLabel: resolveEnvironmentLabel(serverConfig, environment.environmentLabel),
+      reconnecting: environment.connectionState === "reconnecting",
       supportsBots: serverConfig?.environment.capabilities.proactiveBots === true,
       state: get(environmentProactiveBotsAtom(environment.environmentId)),
     };
@@ -395,7 +405,8 @@ export function useMobileScopedBotsIndex() {
   });
 
   return {
-    environments: entries.filter((entry) => entry.supportsBots),
+    environments: entries.filter((entry) => entry.supportsBots && !entry.reconnecting),
+    retryingEnvironments: entries.filter((entry) => entry.reconnecting || entry.state.retrying),
     botsByThreadKey,
     allBots,
     actionableInbox,

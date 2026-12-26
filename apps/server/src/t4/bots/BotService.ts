@@ -1,3 +1,5 @@
+import * as NodeOS from "node:os";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   CommandId,
   EnvironmentId,
@@ -31,6 +33,10 @@ import {
   type T4Bot,
   type T4BotAutonomyLevel,
   type T4BotAvatarColor,
+  type T4BotDailyActivity,
+  type T4BotScheduleInput,
+  type T4BotTestCheckInput,
+  type T4BotTestCheckResult,
   type T4BotDemoteInput,
   type T4BotDemoteResult,
   type T4BotDirectoryEntry,
@@ -159,6 +165,8 @@ const decodeBotAvatar = Schema.decodeUnknownOption(BotAvatarJson);
 const OutputSchemaJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json));
 const decodeOutputSchema = Schema.decodeUnknownOption(OutputSchemaJson);
 
+const PROBE_TIMEOUT = "15 seconds";
+type CheckResult = T4BotTestCheckResult & { readonly nextCursor: string };
 const permanentInboxResumeFailure = /archived|deleted|cannot queue messages|not found|withdrawn/i;
 
 const VALID_AVATAR_COLORS = new Set<string>(T4_BOT_AVATAR_COLORS);
@@ -195,6 +203,7 @@ export interface BotRow {
   readonly max_wakes_per_hour: number;
   readonly charter_rev: number;
   readonly pinboard_rev: number;
+  readonly paused_until?: string | null;
   readonly recent_wakes_json: string;
   readonly untrusted_lineage_json: string;
   readonly delivered_provider_thread_id: string | null;
@@ -238,6 +247,7 @@ export interface InboxRow {
   readonly thread_task_id: string | null;
   readonly thread_task_round: number | null;
   readonly resume_status: "none" | "pending" | "dispatched" | "skipped" | "failed";
+  readonly snoozed_until?: string | null;
   readonly resume_error: string | null;
   readonly resume_command_id: string | null;
   readonly resume_message_id: string | null;
@@ -340,6 +350,7 @@ const mapBotRow = (row: BotRow, nowMs: number): T4Bot => ({
   avatarText: row.avatar_text ?? null,
   avatarColor: normalizeAvatarColor(row.avatar_color, row.name),
   avatar: row.avatar_spec ? Option.getOrElse(decodeBotAvatar(row.avatar_spec), () => null) : null,
+  pausedUntil: row.paused_until ?? null,
   enabled: row.enabled === 1,
   autonomyLevel: row.autonomy_level,
   charterMd: row.charter_md,
@@ -380,6 +391,8 @@ const mapSentinelRow = (row: SentinelRow): T4BotSentinel => ({
 export const mapInboxRow = (row: InboxRow): T4BotInboxItem => ({
   id: row.id,
   botThreadId: row.bot_thread_id,
+  snoozedUntil: row.snoozed_until ?? null,
+  resumeStatus: row.resume_status,
   ...(row.resume_thread_id !== null ? { resumeThreadId: ThreadId.make(row.resume_thread_id) } : {}),
   projectId: row.project_id,
   level: row.level,
@@ -445,6 +458,11 @@ export class BotService extends Context.Service<
     readonly undoPinboard: (
       input: T4BotUndoPinboardInput,
     ) => Effect.Effect<T4BotUndoPinboardResult, T4BotError>;
+    readonly schedule: (input: T4BotScheduleInput) => Effect.Effect<void, T4BotError>;
+    readonly runCheck: (bot: BotRow, row: SentinelRow) => Effect.Effect<CheckResult>;
+    readonly testCheck: (
+      input: T4BotTestCheckInput,
+    ) => Effect.Effect<T4BotTestCheckResult, T4BotError>;
     readonly upsertSentinel: (
       input: T4BotSentinelUpsertInput,
     ) => Effect.Effect<T4BotSentinelUpsertResult, T4BotError>;
@@ -885,6 +903,38 @@ const make = Effect.gen(function* () {
     return row === null ? null : mapBotRow(row, nowMs);
   });
 
+  const readActivity = Effect.fn("BotService.readActivity")(function* (
+    nowMs: number,
+    onlyBot: ThreadId | null,
+  ) {
+    const sql = yield* getSql;
+    const nowIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
+    const daily = yield* sql<T4BotDailyActivity & { readonly thread_id: ThreadId }>`
+      WITH days(day) AS (VALUES(date(${nowIso},'localtime')), (date(${nowIso},'localtime','-1 day'))),
+      dates AS (
+        SELECT day, strftime('%Y-%m-%dT%H:%M:%fZ',day,'utc') AS start_at,
+          strftime('%Y-%m-%dT%H:%M:%fZ',day,'+1 day','utc') AS end_at FROM days
+      )
+      SELECT b.thread_id,d.day,coalesce(a.checks,0) AS checks,coalesce(a.failures,0) AS failures,coalesce(a.wakes,0) AS wakes,
+        COALESCE(
+          (SELECT substr(i.title,1,160) FROM t4_bot_inbox i WHERE i.bot_thread_id=b.thread_id AND i.created_at>=d.start_at AND i.created_at<d.end_at ORDER BY i.created_at DESC LIMIT 1),
+          (SELECT substr(q.summary,1,160) FROM t4_bot_quiet_checks q WHERE q.bot_thread_id=b.thread_id AND q.created_at>=d.start_at AND q.created_at<d.end_at ORDER BY q.created_at DESC LIMIT 1)
+        ) AS highlight,
+        (SELECT count(*) FROM t4_bot_inbox i WHERE i.bot_thread_id=b.thread_id AND i.created_at>=d.start_at AND i.created_at<d.end_at) AS received,
+        (SELECT count(*) FROM t4_bot_inbox i WHERE i.bot_thread_id=b.thread_id AND i.answered_at>=d.start_at AND i.answered_at<d.end_at AND i.resolution_status='answered') AS answered
+      FROM t4_bots b CROSS JOIN dates d LEFT JOIN t4_bot_daily a ON b.thread_id=a.thread_id AND a.day=d.day
+      WHERE (${onlyBot} IS NULL OR b.thread_id=${onlyBot}) ORDER BY d.day DESC`.pipe(
+      Effect.mapError(mapBotStorageError),
+    );
+    const activity = new Map<ThreadId, T4BotDailyActivity[]>();
+    for (const { thread_id, ...entry } of daily) {
+      const rows = activity.get(thread_id) ?? [];
+      rows.push(entry);
+      activity.set(thread_id, rows);
+    }
+    return activity;
+  });
+
   const getSnapshot = Effect.fn("BotService.getSnapshot")(function* () {
     const sql = yield* getSql;
     const nowMs = yield* Clock.currentTimeMillis;
@@ -907,6 +957,45 @@ const make = Effect.gen(function* () {
           tt.updated_at DESC
         LIMIT ${T4_BOT_DISPATCHED_TASKS_LIMIT * 2}`,
     ]).pipe(Effect.mapError(() => storageFailure()));
+
+    const activity = botRows.length
+      ? yield* readActivity(nowMs, null)
+      : new Map<ThreadId, T4BotDailyActivity[]>();
+    const byTarget = new Map<ThreadId, MessageId[]>();
+    for (const row of inboxRows) {
+      if (row.resume_status !== "dispatched" || !row.resume_message_id) continue;
+      const target = row.resume_thread_id ? ThreadId.make(row.resume_thread_id) : row.bot_thread_id;
+      const messages = byTarget.get(target) ?? [];
+      messages.push(MessageId.make(row.resume_message_id));
+      byTarget.set(target, messages);
+    }
+    const statuses = new Map<MessageId, OrchestrationV2Run["status"]>();
+    yield* Effect.forEach(
+      [...byTarget],
+      Effect.fn("BotService.decisionReceipts")(
+        function* ([target, ids]) {
+          const messages = yield* store.getMessagesById(target, ids);
+          const runIds = [...messages.values()].flatMap((message) =>
+            message.runId ? [message.runId] : [],
+          );
+          if (!runIds.length) return;
+          const { runs } = yield* store.getThreadRecords(target, ["runs"], { runIds });
+          for (const run of runs) {
+            if (messages.get(run.userMessageId)?.runId === run.id)
+              statuses.set(run.userMessageId, run.status);
+          }
+        },
+        (effect) => Effect.ignore(effect),
+      ),
+      { concurrency: 4, discard: true },
+    );
+    const inbox = inboxRows.map((row) => {
+      const item = mapInboxRow(row);
+      const status = row.resume_message_id
+        ? statuses.get(MessageId.make(row.resume_message_id))
+        : null;
+      return status ? { ...item, resumedRunStatus: status } : item;
+    });
 
     const uniqueTargetIds = [...new Set(dispatchedRows.map((row) => row.target_thread_id))];
     const titlePairs = yield* Effect.forEach(
@@ -935,9 +1024,12 @@ const make = Effect.gen(function* () {
     }));
 
     return {
-      bots: botRows.map((row) => mapBotRow(row, nowMs)),
+      bots: botRows.map((row) => ({
+        ...mapBotRow(row, nowMs),
+        activity: activity.get(row.thread_id) ?? [],
+      })),
       sentinels: sentinelRows.map(mapSentinelRow),
-      inbox: inboxRows.map(mapInboxRow),
+      inbox,
       quietChecks: quietCheckRows.map(mapQuietCheckRow),
       dispatchedTasks,
     } satisfies T4BotRegistrySnapshot;
@@ -1222,6 +1314,7 @@ const make = Effect.gen(function* () {
               avatar_color = ${nextAvatarColor},
               avatar_spec = ${nextAvatarSpec},
               enabled = ${nextEnabled},
+              paused_until = CASE WHEN ${desiredEnabled ? 1 : 0} = 1 THEN NULL ELSE paused_until END,
               archived_paused = ${nextArchivedPaused},
               autonomy_level = ${nextAutonomy},
               charter_md = ${nextCharter},
@@ -1260,7 +1353,7 @@ const make = Effect.gen(function* () {
               yield* sql`DELETE FROM t4_bots WHERE thread_id = ${input.threadId}`;
               return { demoted: true, removed: true } satisfies T4BotDemoteResult;
             }
-            yield* sql`UPDATE t4_bots SET enabled = 0, archived_paused = 0, updated_at = ${nowIso} WHERE thread_id = ${input.threadId}`;
+            yield* sql`UPDATE t4_bots SET enabled = 0, archived_paused = 0, paused_until = NULL, updated_at = ${nowIso} WHERE thread_id = ${input.threadId}`;
             yield* sql`UPDATE t4_bot_sentinels SET state = 'cancelled', next_due_at = NULL, updated_at = ${nowIso}
               WHERE bot_thread_id = ${input.threadId} AND kind = 'alarm' AND state = 'active'`;
             return { demoted: true, removed: false } satisfies T4BotDemoteResult;
@@ -1286,7 +1379,11 @@ const make = Effect.gen(function* () {
             const existing = yield* loadBotRow(sql, input.threadId);
             if (existing === null) return false;
             if (input.archived) {
-              if (existing.enabled !== 1) return false;
+              if (existing.enabled !== 1) {
+                if (!existing.paused_until) return false;
+                yield* sql`UPDATE t4_bots SET paused_until=NULL, updated_at=${nowIso} WHERE thread_id=${input.threadId}`;
+                return true;
+              }
               yield* sql`UPDATE t4_bots SET
                 enabled = 0,
                 archived_paused = 1,
@@ -1314,7 +1411,7 @@ const make = Effect.gen(function* () {
       readonly thread_id: ThreadId;
       readonly enabled: number;
       readonly archived_paused: number;
-    }>`SELECT thread_id, enabled, archived_paused FROM t4_bots WHERE enabled = 1 OR archived_paused = 1`.pipe(
+    }>`SELECT thread_id, enabled, archived_paused FROM t4_bots WHERE enabled = 1 OR archived_paused = 1 OR paused_until IS NOT NULL`.pipe(
       Effect.mapError(() => storageFailure()),
     );
     for (const row of candidates) {
@@ -1324,7 +1421,7 @@ const make = Effect.gen(function* () {
       if (shell === null) continue;
       if (shell.deletedAt !== null) {
         yield* demoteBot({ threadId: row.thread_id, remove: true }).pipe(Effect.ignore);
-      } else if (shell.archivedAt !== null && row.enabled === 1) {
+      } else if (shell.archivedAt !== null) {
         yield* setThreadArchiveState({ threadId: row.thread_id, archived: true }).pipe(
           Effect.ignore,
         );
@@ -1411,6 +1508,112 @@ const make = Effect.gen(function* () {
 
     yield* bus.notify;
     return { bot: mapBotRow(updated, nowMs) } satisfies T4BotUndoPinboardResult;
+  });
+
+  const schedule = Effect.fn("BotService.schedule")(function* (input: T4BotScheduleInput) {
+    const sql = yield* getSql;
+    const now = yield* Clock.currentTimeMillis;
+    const at = DateTime.formatIso(DateTime.makeUnsafe(now));
+    const deadline = input.until === null ? null : Date.parse(input.until);
+    if (deadline !== null && (!Number.isFinite(deadline) || deadline <= now))
+      return yield* invalidRequest("Choose a future time.");
+    const until = deadline === null ? null : DateTime.formatIso(DateTime.makeUnsafe(deadline));
+    if (input.kind === "pause") {
+      yield* lock.withLock(
+        input.threadId,
+        Effect.gen(function* () {
+          const shell = yield* store
+            .getThreadShell(input.threadId)
+            .pipe(Effect.mapError(mapBotStorageError));
+          if (!shell || shell.deletedAt || shell.archivedAt)
+            return yield* invalidRequest("This session is unavailable.");
+          const changed =
+            yield* sql`UPDATE t4_bots SET enabled=${until === null ? 1 : 0},paused_until=${until},updated_at=${at}
+          WHERE thread_id=${input.threadId} AND archived_paused=0
+          AND (enabled=1 OR paused_until IS NOT NULL) RETURNING thread_id`.pipe(
+              Effect.mapError(mapBotStorageError),
+            );
+          if (!changed.length) return yield* invalidRequest("The bot is no longer on duty.");
+        }),
+      );
+    } else {
+      const changed = yield* sql`UPDATE t4_bot_inbox SET snoozed_until=${until}, updated_at=${at}
+        WHERE id=${input.inboxId} AND resolution_status='open'
+        AND (level NOT IN ('decision','question') OR ${until} IS NULL OR julianday(${until})<julianday(created_at,'+7 days'))
+        RETURNING id`.pipe(Effect.mapError(mapBotStorageError));
+      if (!changed.length)
+        return yield* invalidRequest("The decision has expired or was already handled.");
+    }
+    yield* bus.notify;
+  });
+
+  const runCheck = Effect.fn("BotService.runCheck")(function* (
+    bot: BotRow,
+    row: SentinelRow,
+  ): Effect.fn.Return<CheckResult> {
+    if (Option.isNone(processRunner) || !row.gate_command)
+      return { outcome: "failed", output: "Check command unavailable.", nextCursor: "" };
+    const shell = yield* store
+      .getThreadShell(row.bot_thread_id)
+      .pipe(Effect.orElseSucceed(() => null));
+    const projectOpt = Option.isSome(projectStore)
+      ? yield* projectStore.value
+          .get(bot.project_id)
+          .pipe(Effect.orElseSucceed(() => Option.none()))
+      : Option.none();
+    const cwd =
+      shell?.worktreePath ?? Option.getOrUndefined(projectOpt)?.workspaceRoot ?? NodeOS.homedir();
+    const shellBin = (yield* HostProcess.isWindows) ? "cmd.exe" : "/bin/sh";
+
+    const runExit = yield* processRunner.value
+      .run({
+        command: shellBin,
+        args: [row.gate_command],
+        shell: true,
+        cwd,
+        timeout: PROBE_TIMEOUT,
+        timeoutBehavior: "timedOutResult",
+        maxOutputBytes: 4096,
+        outputMode: "truncate",
+      })
+      .pipe(Effect.result);
+
+    if (Result.isFailure(runExit) || runExit.success.timedOut || runExit.success.code !== 0) {
+      const errDetail = Result.isFailure(runExit)
+        ? runExit.failure.message
+        : runExit.success.timedOut
+          ? `Probe timed out after ${PROBE_TIMEOUT}.`
+          : runExit.success.stderr.trim() || `Probe exited with code ${runExit.success.code}.`;
+      return { outcome: "failed", output: errDetail, nextCursor: "" };
+    }
+    const rawStdout = runExit.success.stdout.trim();
+    const forceSilent = rawStdout.startsWith("SILENT:");
+    const forceWake = !forceSilent && rawStdout.startsWith("WAKE:");
+    const nextCursor = forceSilent
+      ? rawStdout.slice("SILENT:".length).trim()
+      : forceWake
+        ? rawStdout.slice("WAKE:".length).trim()
+        : rawStdout;
+    const silent =
+      forceSilent ||
+      !nextCursor ||
+      nextCursor === row.cursor_value ||
+      (!forceWake && row.cursor_value === null);
+    return { outcome: silent ? "silent" : "wake", output: rawStdout, nextCursor };
+  });
+
+  const testCheck = Effect.fn("BotService.testCheck")(function* (input: T4BotTestCheckInput) {
+    const sql = yield* getSql;
+    const [row] =
+      yield* sql<SentinelRow>`SELECT * FROM t4_bot_sentinels WHERE id=${input.sentinelId}
+      AND bot_thread_id=${input.botThreadId} AND kind='scheduled_gate' AND updated_at=${input.expectedUpdatedAt}`.pipe(
+        Effect.mapError(mapBotStorageError),
+      );
+    const bot = yield* loadBotRow(sql, input.botThreadId).pipe(Effect.mapError(mapBotStorageError));
+    if (!bot || !row || !row.gate_command)
+      return yield* invalidRequest("Check changed. Refresh before running.");
+    const { outcome, output } = yield* runCheck(bot, row);
+    return { outcome, output };
   });
 
   const upsertSentinel = Effect.fn("BotService.upsertSentinel")(function* (
@@ -1901,6 +2104,7 @@ const make = Effect.gen(function* () {
               delivered_at = ${deliveredAt},
               delivery_error = NULL,
               next_delivery_at = NULL,
+              snoozed_until = NULL,
               resume_status = ${shouldWake ? "pending" : "skipped"},
               resume_error = NULL,
               resume_command_id = ${shouldWake ? answerCommandId : null},
@@ -2506,6 +2710,7 @@ const make = Effect.gen(function* () {
 
     if (wantsMutation) yield* bus.notify;
     const mappedBot = mapBotRow(result.bot, nowMs);
+    const activity = yield* readActivity(nowMs, callerThreadId);
     return {
       bot: {
         threadId: mappedBot.threadId,
@@ -2516,6 +2721,7 @@ const make = Effect.gen(function* () {
         pinboardRev: mappedBot.pinboardRev,
         maxWakesPerHour: mappedBot.maxWakesPerHour,
         wakesLastHour: mappedBot.wakesLastHour,
+        activity: activity.get(callerThreadId)?.map((day) => ({ ...day, highlight: null })) ?? [],
       },
       sentinels: result.rows.map(mapSentinelRow),
     } satisfies T4BotSentinelStatusResult;
@@ -3481,6 +3687,9 @@ const make = Effect.gen(function* () {
     upsertBot,
     demoteBot,
     undoPinboard,
+    schedule,
+    runCheck,
+    testCheck,
     upsertSentinel,
     removeSentinel,
     respondInbox,

@@ -405,7 +405,6 @@ import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
-import { BotDutyHudStrip } from "./t4/bots/BotDutySheet";
 import { ThreadBotInboxStack } from "./t4/bots/BotInboxCard";
 import { useSideChat } from "./chat/useSideChat";
 import { useSideChatCitations } from "./chat/t4/useSideChatCitations";
@@ -4394,10 +4393,6 @@ export default function ChatView(props: ChatViewProps) {
             ) : null}
           </header>
         )}
-        {isServerThread && !embeddedInBoard ? (
-          <BotDutyHudStrip environmentId={activeThread.environmentId} threadId={activeThread.id} />
-        ) : null}
-
         <div className="relative flex min-h-0 min-w-0 flex-1">
           <ThreadFindCanvas
             findOptions={{
