@@ -1613,29 +1613,13 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      const initialBotTurn = yield* botTurnHooks.prepareBotTurn({
-        threadId: projection.thread.id,
+      const botTurn = yield* BotTurnHooks.prepareProviderTurn(botTurnHooks, {
+        thread: projection.thread,
         userMessageId: run.userMessageId,
-        providerThreadId: providerThread.id,
-        nativeThreadId: providerThread.nativeThreadRef?.nativeId ?? undefined,
-        forceRedeliver: false,
+        providerThread,
+        policy: resolvedPolicy.success,
       });
-      const resolvedRuntimePolicy =
-        initialBotTurn.forceReadOnlySandbox === true ||
-        projection.thread.tags?.includes("t4:bot-consult") === true
-          ? ProviderAdapter.ProviderAdapterRuntimePolicy.make({
-              ...resolvedPolicy.success,
-              runtimeMode: "approval-required",
-              interactionMode: "default",
-              approvalPolicy: "never",
-              sandboxPolicy: { type: "readOnly" },
-            })
-          : initialBotTurn.clampRuntimeModeToApprovalRequired
-            ? ProviderAdapter.ProviderAdapterRuntimePolicy.make({
-                ...resolvedPolicy.success,
-                runtimeMode: "approval-required",
-              })
-            : resolvedPolicy.success;
+      const resolvedRuntimePolicy = botTurn.runtimePolicy;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,
@@ -3220,23 +3204,14 @@ export const layer: Layer.Layer<
             (hasFullSummary || isForkHistoryOfRewoundRun(handoff)) && !deliveredToTarget(handoff),
         );
       };
-      const loadedBotTurn =
-        loadedProviderThread.nativeThreadRef?.nativeId === providerThread.nativeThreadRef?.nativeId
-          ? initialBotTurn
-          : yield* botTurnHooks.prepareBotTurn({
-              threadId: projection.thread.id,
-              userMessageId: run.userMessageId,
-              providerThreadId: loadedProviderThread.id,
-              nativeThreadId: loadedProviderThread.nativeThreadRef?.nativeId ?? undefined,
-              forceRedeliver: false,
-            });
+      const pendingBotContext = yield* botTurn.hasPendingContext(loadedProviderThread);
       const carriesPendingContext =
         effectiveHandoffs.length > 0 ||
         retryHandoff.handoffs.length > 0 ||
         pendingAttachments(retryHandoff).length > 0 ||
         sideChatHandoffForThread(loadedProviderThread) !== undefined ||
         turnContext !== "" ||
-        loadedBotTurn.contextText !== "" ||
+        pendingBotContext ||
         noteContinuation;
       // Pending context turns the resume into a prompted turn, which needs no native resume.
       if (
@@ -3548,17 +3523,12 @@ export const layer: Layer.Layer<
             ),
             ...(pendingSideChatHandoff === undefined ? [] : [pendingSideChatHandoff]),
           ];
-          const botTurn = yield* botTurnHooks.prepareBotTurn({
-            threadId: projection.thread.id,
-            userMessageId: run.userMessageId,
-            providerThreadId: targetThread.id,
-            nativeThreadId: targetThread.nativeThreadRef?.nativeId ?? undefined,
+          const botDelivery = yield* botTurn.prepareDelivery(targetThread, {
             forceRedeliver: delivery.context !== "" || sideChatContext !== "",
-            isCompactionTurn: compact,
+            compact,
+            slashCommand,
           });
-          const deferBotContext = compact || slashCommand;
-          const botContext = deferBotContext ? "" : botTurn.contextText;
-          const context = [botContext, delivery.context, sideChatContext, turnContext]
+          const context = [botDelivery.context, delivery.context, sideChatContext, turnContext]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
@@ -3659,9 +3629,7 @@ export const layer: Layer.Layer<
               const nativeThreadId = targetThread.nativeThreadRef?.nativeId;
               yield* Effect.forEach(
                 [
-                  ...(botContext === ""
-                    ? []
-                    : [botTurn.markDelivered(nativeThreadId ?? undefined)]),
+                  ...botDelivery.accepted(nativeThreadId ?? undefined),
                   delivery.delivered,
                   ...(deferSideChatContext && redeliveredSideChatHandoff !== undefined
                     ? [persistHandoff(redeliveredSideChatHandoff)]

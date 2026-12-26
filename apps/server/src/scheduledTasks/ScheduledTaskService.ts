@@ -1743,29 +1743,21 @@ export const layer = Layer.effect(
         const threadMode = scheduledTaskThreadMode(active);
 
         const boundThreadId = active.threadId === null ? null : ThreadId.make(active.threadId);
-        // Never allow untrusted webhook input to steer into an active trusted turn on a Bot thread.
-        const boundIsBot =
-          webhook !== undefined &&
-          boundThreadId !== null &&
-          (yield* botTurnHooks.isOnDutyBot(boundThreadId));
-        // The orchestrator queues a steer-or-start prompt that would not join the running turn as is.
-        const boundMode = boundIsBot ? ("queue" as const) : scheduledTaskEffectiveSendMode(active);
-
-        // Persist untrusted lineage before dispatch so prepareBotTurn sees it even on immediate start or crash.
-        if (boundThreadId !== null) {
-          const recorded = yield* botTurnHooks.recordScheduledWake({
-            botThreadId: boundThreadId,
-            scheduledTaskId: active.id,
-            messageId,
-            isWebhook: webhook !== undefined,
-          });
-          if (webhook !== undefined && !recorded) {
-            return yield* taskError(
-              "Could not persist untrusted webhook lineage before dispatching to bot thread.",
-              { taskId: active.id },
-            );
-          }
+        const botWake = yield* BotTurnHooks.prepareScheduledWake(botTurnHooks, {
+          threadId: boundThreadId,
+          scheduledTaskId: active.id,
+          messageId,
+          isWebhook: webhook !== undefined,
+        });
+        if (botWake.blocked) {
+          return yield* taskError(
+            "Could not persist untrusted webhook lineage before dispatching to bot thread.",
+            { taskId: active.id },
+          );
         }
+        const boundMode = botWake.queue
+          ? ("queue" as const)
+          : scheduledTaskEffectiveSendMode(active);
 
         // A bound thread can move to another project (No project to a project) while
         // this fires. Follow it; one move needs at most two retries. Same ids replay safely.
@@ -1861,14 +1853,7 @@ export const layer = Layer.effect(
             : Exit.succeed({ threadId: receipt.aggregate_id, queued: false });
         const runSucceeded = result._tag === "Success";
         if (webhook !== undefined && runSucceeded) yield* Ref.set(webhook.dispatched, true);
-        if (runSucceeded && boundThreadId === null && result.value.threadId !== null) {
-          yield* botTurnHooks.recordScheduledWake({
-            botThreadId: result.value.threadId,
-            scheduledTaskId: active.id,
-            messageId,
-            isWebhook: webhook !== undefined,
-          });
-        }
+        if (runSucceeded) yield* botWake.afterDispatch(result.value.threadId);
         const completedAt = yield* localNow;
         const lastRunStatus = runSucceeded ? ("succeeded" as const) : ("failed" as const);
         const lastRunError = runSucceeded ? null : dispatchErrorMessage(result.cause);
