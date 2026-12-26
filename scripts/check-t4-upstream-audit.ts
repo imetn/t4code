@@ -130,7 +130,7 @@ const defaultRepoRoot = NodePath.resolve(
   NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
   "..",
 );
-const BRAND_ADDED_LINE = /^\+.*\bT3(?:[\s-]|%20)(?:Code|Connect)\b/mu;
+const BRAND_ADDED_LINE = /^\+.*\bT3(?:[\s-]|%20)(?:Code|Connect)s?\b/mu;
 
 export function isI18nTranslationFile(file: string): boolean {
   return /\/i18n\/translations\/[^/]+\.json$/u.test(file);

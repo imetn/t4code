@@ -754,6 +754,32 @@ describe("t4-upstream-sync-prep", () => {
 describe("resolveConflictHunks", () => {
   const hunk = (ours: string, base: string, theirs: string) =>
     `<<<<<<< T4 (ours)\n${ours}||||||| upstream-base (abc^)\n${base}=======\n${theirs}>>>>>>> upstream (abc)\n`;
+  it("accepts only a display-brand difference and keeps upstream placeholders", () => {
+    const file = "apps/web/src/update.tsx";
+    const base = "  msg`T3 Code is on ${{ current: APP_VERSION }}.`,\n";
+    const ours = base.replace("T3", "T4");
+    const theirs = base.replace("APP_VERSION", "state.currentVersion");
+    const display = hunk(ours, base, theirs);
+    const local = hunk(ours.replace("is on", "was on"), base, theirs);
+    const marker = hunk(
+      'legacy: "T4 Code"\n',
+      'legacy: "T3 Code"\n',
+      'legacy: "T3 Code (Alpha)"\n',
+    );
+    const expression = hunk(ours, base, '  msg`T3 Code ${getName("T3 Code")}`,\n');
+    expect(resolveConflictHunks(file, display + local + marker + expression)).toEqual({
+      content: theirs.replace("T3", "T4") + local + marker + expression,
+      strategy: "brand-copy",
+      hunks: 1,
+    });
+    expect(resolveConflictHunks("apps/server/src/runtime.ts", display).content).toBe(display);
+    expect(
+      resolveConflictHunks(
+        "apps/web/src/components/settings/SnapShotSetupDialog.tsx",
+        display.replaceAll("Code is on", "Code SnapShots is on"),
+      ).hunks,
+    ).toBe(0);
+  });
   it("combines additions and leaves base modifications marked in the same file", () => {
     const a = hunk("old\nleft\n", "old\n", "old\nright\n");
     const b = hunk("replacement\n", "old\n", "old\nright\n");
@@ -1007,6 +1033,46 @@ it("maps an upstream append by name, preserves shipped IDs, and stops on diverge
     repo.commitAll("independent migration");
     expect(run().conflicts.map((c) => c.reason)).toEqual(Array(3).fill("migration-review"));
     expect(repo.git(["status", "--porcelain"])).toBe("");
+  } finally {
+    repo.cleanup();
+  }
+});
+
+it("reports mixed and catalog-only changes without applying generated translations or losing branding alerts", () => {
+  const repo = createTempSyncRepo();
+  try {
+    const web = "apps/web/src/i18n/translations/zh.json";
+    const mobile = "apps/mobile/src/i18n/translations/fr.json";
+    const file = "apps/web/src/update.ts";
+    repo.write(web, "{}\n");
+    repo.write(file, 'export const label = "T3 Code";\n');
+    repo.commitAll("mixed");
+    repo.write(mobile, "{}\n");
+    repo.write("apps/mobile/src/i18n/translations/pl.json", "{}\n");
+    repo.write("apps/marketing/ignored.ts", "external\n");
+    repo.write("apps/marketing/src/i18n/translations/zh.json", "{}\n");
+    const tip = repo.commitAll("catalogs");
+    repo.git(["checkout", "t4/upstream-sync-test"]);
+    repo.write("apps/web/gt.config.json", JSON.stringify({ defaultLocale: "en", locales: ["zh"] }));
+    repo.write(
+      "apps/mobile/gt.config.json",
+      JSON.stringify({ defaultLocale: "en", locales: ["fr"] }),
+    );
+    repo.commitAll("configured languages");
+    const plan = runSyncPrep({
+      repoRoot: repo.tmpDir,
+      rangeArg: repo.baseSha + ".." + tip,
+      apply: true,
+      includeCleanLocked: true,
+    });
+    expect(plan.translationFiles).toEqual([mobile, web]);
+    expect(plan.appliedUnlocked).toEqual([]);
+    const bucket = plan.bucketPlan.buckets[0]!;
+    expect(bucket.files).toEqual([file]);
+    const result = preExpandBucket({ repoRoot: repo.tmpDir, bucket });
+    expect(result.brandingAlertFiles).toEqual([file]);
+    expect(NodeFS.existsSync(NodePath.join(repo.tmpDir, web))).toBe(false);
+    expect(NodeFS.existsSync(NodePath.join(repo.tmpDir, mobile))).toBe(false);
   } finally {
     repo.cleanup();
   }

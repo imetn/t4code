@@ -9,6 +9,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
+import { I18N_DIRS, scanSourceText } from "./check-t4-branding.ts";
 import {
   auditUpstreamRange,
   buildCommitPatch,
@@ -128,6 +129,7 @@ export interface SyncPrepResult {
   readonly autoSkippedRedline: readonly CommitAudit[];
   readonly excludedByFilter: readonly ExcludedCommitEntry[];
   readonly i18nOnly: readonly CommitAudit[];
+  readonly translationFiles: readonly string[];
   readonly appliedUnlocked: readonly AppliedUnlockedCommit[];
   readonly appliedCleanLocked: readonly AppliedCleanLockedCommit[];
   readonly unlockedCommitSha: string | null;
@@ -237,7 +239,7 @@ const DEFAULT_OVERSIZED_BUCKET_THRESHOLD = 40;
 const DEFAULT_RELAY_SEGMENT_SIZE = 35;
 const MAX_FIXPOINT_PASSES = 6;
 const CONFLICT_MARKER_LINE = /^<{7} /mu;
-const BRAND_ADDED_LINE = /^\+.*\bT3(?:[\s-]|%20)(?:Code|Connect)\b/mu;
+const BRAND_ADDED_LINE = /^\+.*\bT3(?:[\s-]|%20)(?:Code|Connect)s?\b/mu;
 
 const AUTO_APPLY_HOLD_PATTERNS: readonly RegExp[] = [
   /^pnpm-lock\.yaml$/u,
@@ -941,6 +943,19 @@ function unionAdditions(base: string, ours: string, theirs: string): string | nu
   return left[0]! + right[0]! + base + left[1]! + right[1]!;
 }
 
+// Only a complete translated message with simple GT placeholders can be proven to be
+// display copy. Paths, compatibility markers and expressions stay with the reviewer.
+function brandMessage(file: string, line: string) {
+  if (
+    !/^[ \t]*msg`(?:[^`$\\\n]|\$\{\{ *(?:\w+: *)?\w+(?:\.\w+)* *\}\})+`,?\n$/u.test(line) ||
+    !/\bT3 (?:Code|Connect)s?\b/u.test(line) ||
+    line.includes("/") ||
+    scanSourceText(file, line).length === 0
+  )
+    return null;
+  return line.replace(/\bT3 (?=(?:Code|Connect)s?\b)/gu, "T4 ");
+}
+
 export function resolveConflictHunks(
   file: string,
   content: string,
@@ -957,7 +972,9 @@ export function resolveConflictHunks(
       : !takeTheirsDeps &&
           (NodePath.basename(file) === "package.json" || file === "pnpm-workspace.yaml")
         ? "ours-deps"
-        : null;
+        : /^apps\/(?:web|desktop|mobile)\/src\/.*\.tsx?$/u.test(file)
+          ? "brand-copy"
+          : null;
   let hunks = 0;
   if (!strategy) return { content, strategy, hunks };
   const merged = content.replace(
@@ -966,7 +983,12 @@ export function resolveConflictHunks(
       if ([ours, base, theirs].some((s) => /^(?:<{7}|>{7}|\|{7}|={7})(?: |$)/mu.test(s)))
         return whole;
       let result = ours;
-      if (strategy === "ours-deps") {
+      if (strategy === "brand-copy") {
+        if (ours !== brandMessage(file, base)) return whole;
+        const translated = brandMessage(file, theirs);
+        if (translated === null) return whole;
+        result = translated;
+      } else if (strategy === "ours-deps") {
         const prefix = content.slice(0, offset).replace(diff3Hunk, "$1");
         const suffix = content.slice(offset + whole.length).replace(diff3Hunk, "$1");
         if (![ours, base, theirs].every((s) => dependencyEntries(file, prefix, s, suffix)))
@@ -1132,7 +1154,7 @@ export function preExpandBucket(options: {
       if (migration) migrationMappings.push(...migration.mappings);
       for (const original of commit.files) {
         const file = migration?.targets.get(original) ?? original;
-        if (shouldHoldFromAutoApply([file])) {
+        if (isI18nTranslationFile(file) || shouldHoldFromAutoApply([file])) {
           recordHeld(file, ref);
           commitClean = false;
           continue;
@@ -1227,7 +1249,7 @@ export function preExpandBucket(options: {
             writeBufferWithMode(absPath, theirs, change.newMode);
             recordClean(file, ref);
             if (commit.hasBrandingCopy && !isBinaryBuffer(theirs)) {
-              if (/\bT3(?:[\s-]|%20)(?:Code|Connect)\b/u.test(theirs.toString("utf8"))) {
+              if (/\bT3(?:[\s-]|%20)(?:Code|Connect)s?\b/u.test(theirs.toString("utf8"))) {
                 brandingAlertFiles.add(file);
               }
             }
@@ -1381,7 +1403,10 @@ export function preExpandBucket(options: {
             hunks: (resolved.get(file)?.hunks ?? 0) + merged.hunks,
           });
           recordClean(file, ref);
-          if (commit.hasBrandingCopy && /\bT3(?:[\s-]|%20)(?:Code|Connect)\b/u.test(merged.content))
+          if (
+            commit.hasBrandingCopy &&
+            /\bT3(?:[\s-]|%20)(?:Code|Connect)s?\b/u.test(merged.content)
+          )
             brandingAlertFiles.add(file);
           continue;
         }
@@ -1445,7 +1470,7 @@ export function preExpandBucket(options: {
       )
         continue;
       writeBufferWithMode(NodePath.join(repoRoot, file), Buffer.from(content), "100644");
-      if (/\bT3(?:[\s-]|%20)(?:Code|Connect)\b/u.test(content)) brandingAlertFiles.add(file);
+      if (/\bT3(?:[\s-]|%20)(?:Code|Connect)s?\b/u.test(content)) brandingAlertFiles.add(file);
       conflictsByFile.set(file, {
         ...entry,
         conflictCount,
@@ -1588,6 +1613,28 @@ export function runSyncPrep(options: {
   }
 
   const i18nOnly = activeAudits.filter((a) => a.bucket === "I18N_ONLY");
+  // A catalog can accompany only excluded source paths (e.g. mobile-nitro tests).
+  // Derive the generator's input list independently of the code bucket.
+  const supported = new Set<string>();
+  for (const dir of I18N_DIRS) {
+    const config = NodePath.join(repoRoot, dir, "../../../gt.config.json");
+    if (!NodeFS.existsSync(config)) continue;
+    const { defaultLocale, locales } = JSON.parse(NodeFS.readFileSync(config, "utf8")) as {
+      defaultLocale: string;
+      locales: string[];
+    };
+    for (const locale of [defaultLocale, ...locales]) supported.add(dir + "/" + locale + ".json");
+  }
+  const catalogs = new Set<string>();
+  for (const audit of report.audits) {
+    if (!audit.hasI18n) continue;
+    const files = getRawFiles(audit.sha);
+    if (hasExcludes && matchExcludeFilters(audit, files, compiledExclude).length) continue;
+    for (const file of files) {
+      if (supported.has(file) && !redlineRegexes.some((rx) => rx.test(file))) catalogs.add(file);
+    }
+  }
+  const translationFiles = [...catalogs].sort();
 
   const candidateAudits = activeAudits.filter(
     (a) =>
@@ -1627,6 +1674,7 @@ export function runSyncPrep(options: {
     let pendingUnlocked = candidateAudits.filter(
       (a) =>
         (a.bucket === "CLEAN_DIRECT" || a.bucket === "NEEDS_ADAPT_UNLOCKED") &&
+        !a.hasBrandingCopy &&
         !shouldHoldFromAutoApply(enriched.get(a.sha)!.files) &&
         !enriched.get(a.sha)!.files.some(isMigrationSource),
     );
@@ -1685,11 +1733,12 @@ export function runSyncPrep(options: {
         const item = enriched.get(a.sha)!;
         if (
           item.files.length === 0 ||
+          a.hasBrandingCopy ||
           shouldHoldFromAutoApply(item.files) ||
           item.files.some(isMigrationSource)
         )
           return false;
-        if (a.bucket === "TOUCHES_LOCK") return !a.hasBrandingCopy;
+        if (a.bucket === "TOUCHES_LOCK") return true;
         return a.bucket === "CLEAN_DIRECT" || a.bucket === "NEEDS_ADAPT_UNLOCKED";
       });
       let pass2AppliedCount = 0;
@@ -1783,6 +1832,7 @@ export function runSyncPrep(options: {
     autoSkippedRedline,
     excludedByFilter,
     i18nOnly,
+    translationFiles,
     appliedUnlocked,
     appliedCleanLocked,
     unlockedCommitSha,
@@ -2140,6 +2190,7 @@ export function preExpandAll(
     NodeFS.readFileSync(NodePath.join(outDir, "summary.json"), "utf8"),
   ) as SyncPrepResult;
   const migrationMappings: MigrationMapping[] = [];
+  const brandingAlertFiles = new Set<string>();
   const conflicts = new Map<string, PreExpandConflictEntry>();
   const missing = new Map<string, PreExpandMissingFileEntry>();
   const weights = new Map<string, number>();
@@ -2156,6 +2207,7 @@ export function preExpandAll(
       ...options,
     });
     migrationMappings.push(...report.migrationMappings);
+    for (const file of report.brandingAlertFiles) brandingAlertFiles.add(file);
     for (const entry of report.missingFiles) {
       missing.set(entry.file, entry);
       weights.set(entry.file, 0);
@@ -2180,6 +2232,8 @@ export function preExpandAll(
     JSON.stringify(
       {
         migrationMappings,
+        translationFiles: plan.translationFiles,
+        brandingAlertFiles: [...brandingAlertFiles].sort(),
         reinstallDependencies: changedDependencyManifests(defaultRepoRoot),
         missingImplementations,
         conflicts: coordinatorFiles.flatMap((f) => conflicts.get(f) ?? []),
@@ -2230,7 +2284,7 @@ export function applyDeferredCommits(
     }).status === 0;
   for (const { file, deferredSubsequentCommits } of conflicts) {
     if (deferredSubsequentCommits.length === 0) continue;
-    if (isMigrationSource(file) || file === migrationTests) {
+    if (isMigrationSource(file) || file === migrationTests || isI18nTranslationFile(file)) {
       results.push({ file, sha: deferredSubsequentCommits[0]!.sha, outcome: "manual" });
       continue;
     }
@@ -2518,6 +2572,11 @@ function main(): void {
   console.log(
     `[t4:sync-prep] Range: ${result.range} (${result.totalUpstreamCommits} commits; target ${result.endSha.slice(0, 10)} @ ${result.endDate})`,
   );
+  if (result.translationFiles.length) {
+    console.log(
+      `  Regenerate ${result.translationFiles.length} catalogs via sync:t4-i18n (see translationFiles in summary.json)`,
+    );
+  }
   console.log(
     `  • Already absorbed: ${result.alreadyAbsorbed.length} | Redline skipped: ${result.autoSkippedRedline.length} | Excluded by filter: ${result.excludedByFilter.length} | i18n-only: ${result.i18nOnly.length}`,
   );
