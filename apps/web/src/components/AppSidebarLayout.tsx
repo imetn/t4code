@@ -34,28 +34,22 @@ import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../termina
 import { cn, isMacPlatform } from "../lib/utils";
 import { readPagePanelRef } from "../state/pagePanel";
 import { primaryServerKeybindingsAtom } from "../state/server";
-import {
-  useClientSettings,
-  useClientSettingsHydrated,
-  useEnvironmentIdentificationMode,
-} from "../hooks/useSettings";
+import { useClientSettings, useEnvironmentIdentificationMode } from "../hooks/useSettings";
 import {
   PanelAnimationSuppressionProvider,
   usePanelAnimationSettings,
   usePanelNavigationSuppression,
 } from "../panelAnimations";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
-import { useBotSheetStore } from "./t4/bots/botSheetStore";
-import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import { RecentThreadSwitcher } from "./recentThreads/RecentThreadSwitcher";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
+import { isAppModalPage } from "./sidebar/mainAppLocation";
 import {
-  closeAppModalWithRouter,
-  getMainAppHref,
-  isAppModalPage,
-  isSidebarUtilityPage,
-} from "./sidebar/mainAppLocation";
+  handleSidebarBotFilterShortcut,
+  registerSidebarNavigationCommands,
+  SidebarNavigationGestures,
+} from "./sidebar/t4/sidebarNavigation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
 import { useSidebarStageBackdropVariant } from "./SidebarStageBackdrop";
 import {
@@ -75,7 +69,7 @@ import {
   useSidebar,
   useSidebarVisibility,
 } from "./ui/sidebar";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 import { resolveThreadRouteRef } from "../threadRoutes";
@@ -217,58 +211,6 @@ function registerWorkspaceFocusCommands(router: AnyRouter): () => void {
   };
 }
 
-function isUtilityEscapeBlockedTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return false;
-  if (
-    target.closest(
-      '[role="dialog"], [role="alertdialog"], [role="menu"], [data-slot="popover-popup"], [data-slot="sheet-popup"], [data-keybinding-capture]',
-    ) !== null
-  ) {
-    return true;
-  }
-  if (target.closest('textarea, select, [contenteditable="true"]') !== null) return true;
-  const input = target.closest("input");
-  if (
-    input !== null &&
-    input.type !== "button" &&
-    input.type !== "submit" &&
-    input.type !== "checkbox" &&
-    input.type !== "radio"
-  ) {
-    return input.value.length > 0;
-  }
-  return false;
-}
-
-// Escape leaves any sidebar utility page back to the main chat view when no inner
-// dialog, sheet, split view, sweep, or non-empty input claimed it.
-function registerUtilityPageEscapeCommand(router: AnyRouter): () => void {
-  return registerCommands(
-    {},
-    {
-      observe: (event, consumed) => {
-        if (
-          consumed ||
-          event.defaultPrevented ||
-          event.repeat ||
-          event.isComposing ||
-          event.keyCode === 229 ||
-          event.key !== "Escape"
-        ) {
-          return;
-        }
-        if (isCommandPaletteOpen() || isModelPickerOpen()) return;
-        if (!isSidebarUtilityPage(router.state.location.pathname)) return;
-        if (isUtilityEscapeBlockedTarget(event.target)) return;
-        event.preventDefault();
-        const activeElement = document.activeElement;
-        if (activeElement instanceof HTMLElement) activeElement.blur();
-        void router.navigate({ href: getMainAppHref() });
-      },
-    },
-  );
-}
-
 const MODIFIER_KEYS = new Set(["Alt", "Control", "Meta", "Shift"]);
 
 // A held key undoes once. Module state: undoing an archive navigates, and the
@@ -351,39 +293,7 @@ function registerAppShellCommands(router: AnyRouter, shellElement: Element): () 
     registerThreadUndoCommands(router, readSidebarVisible),
     registerNavigationHistoryCommands(router),
     registerWorkspaceFocusCommands(router),
-    registerUtilityPageEscapeCommand(router),
-    registerMenuAction("open-settings", () => {
-      if (/^\/settings(\/|$)/.test(router.state.location.pathname)) {
-        void closeAppModalWithRouter(router);
-        return;
-      }
-      void router.navigate({ to: "/settings" });
-    }),
-    registerMenuAction("open-board", () => {
-      if (router.state.location.pathname !== "/board") void router.navigate({ to: "/board" });
-    }),
-    registerMenuAction("open-usage", () => {
-      if (router.state.location.pathname !== "/usage") void router.navigate({ to: "/usage" });
-    }),
-    registerMenuAction("new-thread", () => {
-      void router.navigate({ to: "/new" });
-    }),
-    ...(typeof window !== "undefined" && typeof window.desktopBridge?.onMenuAction === "function"
-      ? [
-          window.desktopBridge.onMenuAction((action) => {
-            if (!action.startsWith("tray:open-thread:")) return;
-            const parts = action.slice("tray:open-thread:".length).split(":");
-            if (parts.length !== 2) return;
-            const environmentId = decodeURIComponent(parts[0] ?? "");
-            const threadId = decodeURIComponent(parts[1] ?? "");
-            if (!environmentId || !threadId) return;
-            void router.navigate({
-              to: "/$environmentId/$threadId",
-              params: { environmentId, threadId },
-            });
-          }),
-        ]
-      : []),
+    ...registerSidebarNavigationCommands(router),
   ];
   return () => {
     for (const dispose of disposers) dispose();
@@ -427,17 +337,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
         // the toggle stays available everywhere else.
         return;
       }
-      if (
-        (event.metaKey || event.ctrlKey) &&
-        event.shiftKey &&
-        !event.altKey &&
-        event.key.toLowerCase() === "b"
-      ) {
-        event.preventDefault();
-        event.stopPropagation();
-        useBotSheetStore.getState().toggleSidebarBotsOnlyFilter();
-        return;
-      }
+      if (handleSidebarBotFilterShortcut(event)) return;
       if (
         !isSidebarToggleShortcut(event, keybindings, {
           readContext: () => ({
@@ -482,41 +382,27 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
       data-sidebar-control=""
     >
       {showSidebar ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <SidebarTrigger
-                variant={isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"}
-                className={cn(
-                  "pointer-events-auto",
-                  isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
-                )}
-                aria-label={gt`Toggle main sidebar`}
-              />
-            }
-          />
-          <TooltipPopup side="bottom">
-            {shortcutLabel
+        <SharedTooltipTrigger
+          render={
+            <SidebarTrigger
+              variant={isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"}
+              className={cn(
+                "pointer-events-auto",
+                isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
+              )}
+              aria-label={gt`Toggle main sidebar`}
+            />
+          }
+          label={
+            shortcutLabel
               ? gt`Toggle main sidebar (${{ shortcut: shortcutLabel }})`
-              : gt`Toggle main sidebar`}
-          </TooltipPopup>
-        </Tooltip>
+              : gt`Toggle main sidebar`
+          }
+          side="bottom"
+        />
       ) : null}
     </div>
   );
-}
-
-function BrowserWheelZoomGuard() {
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers and cleans up the window wheel listener while scroll-wheel zoom is disabled
-  useEffect(() => {
-    const onWheel = (event: WheelEvent) => {
-      if (!event.ctrlKey || event.defaultPrevented) return;
-      event.preventDefault();
-    };
-    window.addEventListener("wheel", onWheel, { passive: false });
-    return () => window.removeEventListener("wheel", onWheel);
-  }, []);
-  return null;
 }
 
 export function AppSidebarLayout({
@@ -527,9 +413,6 @@ export function AppSidebarLayout({
   showSidebar?: boolean;
 }) {
   const gt = useGT();
-  const historySwipeNavigation = useClientSettings((settings) => settings.historySwipeNavigation);
-  const wheelZoomEnabled = useClientSettings((settings) => settings.wheelZoomEnabled);
-  const settingsHydrated = useClientSettingsHydrated();
   const sidebarArea = workspaceAreaProps("sidebar", 0, gt`Threads`);
   const [sidebarRouteReveal] = useState<SidebarRouteReveal>(() => ({
     observedKey: null,
@@ -616,10 +499,7 @@ export function AppSidebarLayout({
         <BackgroundThreadAnnouncer />
         <RecentThreadSwitcher />
         <SidebarControl showSidebar={showSidebar} />
-        {isElectron && settingsHydrated && historySwipeNavigation ? (
-          <HistorySwipeNavigation />
-        ) : null}
-        {!isElectron && !wheelZoomEnabled ? <BrowserWheelZoomGuard /> : null}
+        <SidebarNavigationGestures />
       </SidebarProvider>
     </PanelAnimationSuppressionProvider>
   );
